@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        NotificationHelper.createChannel(this)
         repository = MedicationRepository(applicationContext)
 
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -142,6 +143,7 @@ fun MainScreen(repository: MedicationRepository) {
                             .padding(vertical = 4.dp)
                             .clickable {
                                 pendingMedication = med
+                                query = ""
                             },
                         colors = CardDefaults.cardColors(containerColor = Color(0xCC1A2340))
                     ) {
