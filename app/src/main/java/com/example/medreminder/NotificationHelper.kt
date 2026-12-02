@@ -8,8 +8,7 @@ import android.media.RingtoneManager
 import android.os.Build
 
 object NotificationHelper {
-    // ID намеренно v2 — старый канал уже "заморожен" на телефоне с кривыми настройками
-    const val CHANNEL_ID = "reminder_channel_v2"
+    const val CHANNEL_ID = "reminder_channel_v3"
 
     fun createChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -29,6 +28,7 @@ object NotificationHelper {
                 vibrationPattern = longArrayOf(0, 500, 200, 500, 200, 500)
                 setSound(soundUri, audioAttributes)
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                setBypassDnd(true)
             }
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(channel)

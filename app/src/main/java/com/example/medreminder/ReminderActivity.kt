@@ -1,9 +1,10 @@
 package com.example.medreminder
 
-import androidx.compose.runtime.Composable
-
+import android.app.AlarmManager
 import android.app.KeyguardManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -12,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -21,7 +23,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.medreminder.ui.theme.MedReminderTheme
 
 class ReminderActivity : ComponentActivity() {
     private var reminderIds = mutableListOf<Long>()
@@ -30,7 +31,6 @@ class ReminderActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Показываем поверх lock screen
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -44,28 +44,32 @@ class ReminderActivity : ComponentActivity() {
             )
         }
 
-        // Получаем данные из intent
         reminderIds = intent.getLongArrayExtra("reminder_ids")?.toMutableList() ?: mutableListOf()
         medicationsText = intent.getStringExtra("medications") ?: "Лекарство"
 
         setContent {
-            MedReminderTheme {
-                ReminderScreen(
-                    medicationsText = medicationsText,
-                    onAccepted = {
-                        // Отменяем все повторные уведомления
-                        reminderIds.forEach { id ->
-                            AlarmScheduler.cancel(this, id)
-                        }
-                        finish()
+            ReminderScreen(
+                medicationsText = medicationsText,
+                onAccepted = {
+                    val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+
+                    // Отменяем ТОЛЬКО 15-минутные повторы (id + 10000),
+                    // а ежедневный будильник (id) НЕ трогаем!
+                    reminderIds.forEach { id ->
+                        val intent = Intent(this, ReminderReceiver::class.java)
+                        val pending = PendingIntent.getBroadcast(
+                            this, (id + 10000).toInt(), intent,
+                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                        )
+                        alarmManager.cancel(pending)
                     }
-                )
-            }
+                    finish()
+                }
+            )
         }
     }
 
     override fun onBackPressed() {
-        // Не даём закрыть кнопкой "Назад" — просто сворачиваем
         moveTaskToBack(true)
     }
 }
@@ -76,7 +80,6 @@ fun ReminderScreen(
     onAccepted: () -> Unit
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
-        // Фон как у всего приложения
         Image(
             painter = painterResource(id = R.drawable.bg_main),
             contentDescription = null,
@@ -84,7 +87,6 @@ fun ReminderScreen(
             contentScale = ContentScale.Crop
         )
 
-        // Контент по центру
         Column(
             modifier = Modifier
                 .fillMaxSize()
