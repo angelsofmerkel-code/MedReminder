@@ -23,9 +23,8 @@ fun ReminderSetupScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    // Храним дозировки и время для каждого лекарства (по id)
-    val dosages = remember { mutableStateMapOf<Long, String>() }
-    val times = remember { mutableStateMapOf<Long, String>() }
+    val dosages = remember { mutableStateMapOf<String, String>() }
+    val times = remember { mutableStateMapOf<String, String>() }
 
     Column(
         modifier = Modifier
@@ -47,10 +46,9 @@ fun ReminderSetupScreen(
                         Text(med.tradeName, style = MaterialTheme.typography.titleMedium, color = Color.White)
                         Spacer(Modifier.height(8.dp))
 
-                        // Поле дозировки
                         OutlinedTextField(
-                            value = dosages[med.id] ?: "",
-                            onValueChange = { dosages[med.id] = it },
+                            value = dosages[med.tradeName] ?: "",
+                            onValueChange = { dosages[med.tradeName] = it },
                             label = { Text("Дозировка (например, 1 таблетка)") },
                             modifier = Modifier.fillMaxWidth(),
                             colors = OutlinedTextFieldDefaults.colors(
@@ -61,14 +59,13 @@ fun ReminderSetupScreen(
                         )
                         Spacer(Modifier.height(8.dp))
 
-                        // Кнопка выбора времени
                         Button(
                             onClick = {
                                 val calendar = Calendar.getInstance()
                                 TimePickerDialog(
                                     context,
                                     { _, hour, minute ->
-                                        times[med.id] = String.format("%02d:%02d", hour, minute)
+                                        times[med.tradeName] = String.format("%02d:%02d", hour, minute)
                                     },
                                     calendar.get(Calendar.HOUR_OF_DAY),
                                     calendar.get(Calendar.MINUTE),
@@ -78,7 +75,7 @@ fun ReminderSetupScreen(
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2196F3))
                         ) {
-                            Text(times[med.id]?.let { "Время: $it" } ?: "Выбрать время", color = Color.White)
+                            Text(times[med.tradeName]?.let { "Время: $it" } ?: "Выбрать время", color = Color.White)
                         }
                     }
                 }

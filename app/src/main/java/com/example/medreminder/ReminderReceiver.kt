@@ -11,65 +11,61 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.medreminder.data.AppDatabase
-import com.example.medreminder.data.Reminder
 import kotlinx.coroutines.runBlocking
 
 class ReminderReceiver : BroadcastReceiver() {
+
+    // Явно объявляем константу, чтобы ReminderActivity её видел
+    companion object {
+        const val REPEAT_REQUEST_CODE = 99999
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
-        val reminderIds = intent.getLongArrayExtra("reminder_ids")
-        val medicationsText = intent.getStringExtra("medications")
+        val ids = intent.getLongArrayExtra("reminder_ids")
+        val text = intent.getStringExtra("medications")
 
-        if (reminderIds != null && medicationsText != null) {
-            showReminder(context, reminderIds.toMutableList(), medicationsText)
-        } else {
-            val currentTime = java.util.Calendar.getInstance()
-            val currentHour = currentTime.get(java.util.Calendar.HOUR_OF_DAY)
-            val currentMinute = currentTime.get(java.util.Calendar.MINUTE)
+        if (ids != null && text != null) {
+            launch(context, ids.toMutableList(), text, isRepeat = true)
+            return
+        }
 
-            runBlocking {
-                val db = AppDatabase.getDatabase(context)
-                val allReminders = db.reminderDao().getAll()
-
-                val matchingReminders = allReminders.filter { reminder ->
-                    reminder.hour == currentHour &&
-                            Math.abs(reminder.minute - currentMinute) <= 1
-                }
-
-                if (matchingReminders.isNotEmpty()) {
-                    val medsList = matchingReminders.joinToString("\n\n") { reminder ->
-                        "💊 ${reminder.medicationName}\n📋 ${reminder.dosage}"
-                    }
-
-                    val ids = matchingReminders.map { it.id }.toLongArray()
-                    showReminder(context, ids.toMutableList(), medsList)
-                }
+        val cal = java.util.Calendar.getInstance()
+        val h = cal.get(java.util.Calendar.HOUR_OF_DAY)
+        val m = cal.get(java.util.Calendar.MINUTE)
+        runBlocking {
+            val all = AppDatabase.getDatabase(context).reminderDao().getAll()
+            val match = all.filter { it.hour == h && kotlin.math.abs(it.minute - m) <= 1 }
+            if (match.isNotEmpty()) {
+                val list = match.joinToString("\n\n") { "💊 ${it.medicationName}\n📋 ${it.dosage}" }
+                launch(context, match.map { it.id }.toLongArray().toMutableList(), list, isRepeat = false)
             }
         }
     }
 
-    private fun showReminder(context: Context, reminderIds: MutableList<Long>, medicationsText: String) {
+    private fun launch(context: Context, ids: MutableList<Long>, text: String, isRepeat: Boolean) {
         NotificationHelper.createChannel(context)
 
-        val openIntent = PendingIntent.getActivity(
-            context, 0,
-            Intent(context, ReminderActivity::class.java).apply {
-                putExtra("reminder_ids", reminderIds.toLongArray())
-                putExtra("medications", medicationsText)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val actIntent = Intent(context, ReminderActivity::class.java).apply {
+            putExtra("reminder_ids", ids.toLongArray())
+            putExtra("medications", text)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_NO_USER_ACTION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+        }
 
-        val notification = NotificationCompat.Builder(context, NotificationHelper.CHANNEL_ID)
+        val pi = PendingIntent.getActivity(context, 77777, actIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+        val n = NotificationCompat.Builder(context, NotificationHelper.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("⏰ Время принять лекарства!")
-            .setContentText(medicationsText.take(100))
+            .setContentTitle("⏰ Пора принять лекарства")
+            .setContentText(text.take(80))
+            .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setContentIntent(openIntent)
-            .setFullScreenIntent(openIntent, true)
-            .setAutoCancel(false)
+            .setFullScreenIntent(pi, true)
+            .setContentIntent(pi)
             .setOngoing(true)
+            .setAutoCancel(false)
             .build()
 
         if (Build.VERSION.SDK_INT < 33 ||
@@ -77,47 +73,30 @@ class ReminderReceiver : BroadcastReceiver() {
             == PackageManager.PERMISSION_GRANTED
         ) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(999, notification)
+            nm.notify(999, n)
         }
 
-        val activityIntent = Intent(context, ReminderActivity::class.java).apply {
-            putExtra("reminder_ids", reminderIds.toLongArray())
-            putExtra("medications", medicationsText)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        }
-        context.startActivity(activityIntent)
+        try { context.startActivity(actIntent) } catch (_: Exception) {}
 
-        // 1. Переносим ежедневный будильник на ЗАВТРА (иначе он больше не сработает)
-        // Берем первое напоминание для переноса (если их несколько, они все на одно время)
-        val firstId = reminderIds.first()
-        val db = AppDatabase.getDatabase(context)
-        runBlocking {
-            val rem = db.reminderDao().getAll().find { it.id == firstId }
-            if (rem != null) {
-                AlarmScheduler.schedule(context, rem)
+        if (!isRepeat) {
+            runBlocking {
+                val db = AppDatabase.getDatabase(context)
+                val rem = db.reminderDao().getAll().find { it.id == ids.first() }
+                if (rem != null) {
+                    if (rem.targetDate > 0) {
+                        // Одноразовое: удаляем после срабатывания
+                        db.reminderDao().delete(rem)
+                    } else {
+                        // Повторяющееся: планируем на завтра
+                        AlarmScheduler.schedule(context, rem)
+                    }
+                }
             }
         }
 
-        // 2. Ставим 15-минутный повтор (уникальный ID для каждого лекарства)
-        val repeatTime = System.currentTimeMillis() + 15 * 60 * 1000
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
-
-        reminderIds.forEach { id ->
-            val repeatIntent = Intent(context, ReminderReceiver::class.java).apply {
-                putExtra("reminder_ids", longArrayOf(id))
-                putExtra("medications", medicationsText) // В реальном приложении лучше брать из БД
-            }
-            // ID повтора = id лекарства + 10000, чтобы не пересекся с ежедневным
-            val repeatPending = PendingIntent.getBroadcast(
-                context, (id + 10000).toInt(),
-                repeatIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            alarmManager.setExactAndAllowWhileIdle(
-                android.app.AlarmManager.RTC_WAKEUP,
-                repeatTime,
-                repeatPending
-            )
+        // Ставим повтор через 15 минут, если это не повтор
+        if (!isRepeat) {
+            ids.forEach { id -> AlarmScheduler.scheduleRepeat(context, id, text, 15 * 60 * 1000L) }
         }
     }
 }

@@ -9,5 +9,6 @@ data class Reminder(
     val medicationName: String,
     val dosage: String,
     val hour: Int,
-    val minute: Int
+    val minute: Int,
+    val targetDate: Long = 0 // 0 = каждый день, >0 = конкретный timestamp
 )

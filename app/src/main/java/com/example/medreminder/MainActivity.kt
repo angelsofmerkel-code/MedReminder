@@ -1,6 +1,8 @@
 package com.example.medreminder
 
 import android.Manifest
+import android.app.DatePickerDialog
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -12,9 +14,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,18 +28,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import com.example.medreminder.data.AppDatabase
 import com.example.medreminder.data.Medication
 import com.example.medreminder.data.Reminder
 import com.example.medreminder.repository.MedicationRepository
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private lateinit var repository: MedicationRepository
-
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
@@ -44,17 +55,18 @@ class MainActivity : ComponentActivity() {
         NotificationHelper.createChannel(this)
         repository = MedicationRepository(applicationContext)
 
+        HolidayScheduler.scheduleNextGreeting(this)
+
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-
         setContent {
             MaterialTheme {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Image(
-                        painter = painterResource(id = com.example.medreminder.R.drawable.bg_main),
+                        painter = painterResource(id = R.drawable.bg_main),
                         contentDescription = null,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop
@@ -71,25 +83,34 @@ class MainActivity : ComponentActivity() {
 fun MainScreen(repository: MedicationRepository) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val db = remember { com.example.medreminder.data.AppDatabase.getDatabase(context) }
+    val db = remember { AppDatabase.getDatabase(context) }
     val reminderDao = db.reminderDao()
 
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<Medication>>(emptyList()) }
     var savedReminders by remember { mutableStateOf<List<Reminder>>(emptyList()) }
-
     var editingReminder by remember { mutableStateOf<Reminder?>(null) }
     var pendingMedication by remember { mutableStateOf<Medication?>(null) }
-
+    var infoMedication by remember { mutableStateOf<Medication?>(null) }
+    var reminderToDelete by remember { mutableStateOf<Reminder?>(null) }
     var isLoading by remember { mutableStateOf(true) }
+    var isUpdating by remember { mutableStateOf(false) }
+    var lastUpdate by remember { mutableStateOf<String?>(null) }
+    var medCount by remember { mutableStateOf(0) }
+    val holiday = remember { HolidayManager.currentHoliday() }
 
     suspend fun refresh() {
         savedReminders = reminderDao.getAll()
+        lastUpdate = repository.getLastUpdateDate()
+        medCount = repository.getCount()
     }
 
     LaunchedEffect(Unit) {
-        if (repository.getCount() == 0) {
-            repository.loadDataFromLocalFile()
+        if (repository.getCount() == 0) repository.loadDataFromLocalFile()
+        if (repository.needsRefresh()) {
+            isUpdating = true
+            repository.updateDataFromNetwork()
+            isUpdating = false
         }
         refresh()
         isLoading = false
@@ -100,13 +121,34 @@ fun MainScreen(repository: MedicationRepository) {
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .systemBarsPadding()
-            .padding(16.dp)
+        modifier = Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)
     ) {
         Text("Мои напоминания", style = MaterialTheme.typography.headlineSmall, color = Color.White)
-        Spacer(Modifier.height(8.dp))
+
+        if (holiday != null) {
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(holiday.color).copy(alpha = 0.85f))
+            ) {
+                Text(holiday.phrase, color = Color.White, fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium, modifier = Modifier.padding(12.dp))
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (lastUpdate != null) "📊 База: $medCount препаратов, обновлена $lastUpdate"
+                else "📊 База: $medCount препаратов",
+                color = Color.LightGray, fontSize = 12.sp
+            )
+            if (isUpdating) CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+        }
+
+        Spacer(Modifier.height(4.dp))
 
         OutlinedTextField(
             value = query,
@@ -115,19 +157,14 @@ fun MainScreen(repository: MedicationRepository) {
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
-                focusedBorderColor = Color.White,
-                unfocusedBorderColor = Color.Gray,
-                focusedLabelColor = Color.White,
-                unfocusedLabelColor = Color.LightGray
+                focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                focusedBorderColor = Color.White, unfocusedBorderColor = Color.Gray,
+                focusedLabelColor = Color.White, unfocusedLabelColor = Color.LightGray
             )
         )
         Spacer(Modifier.height(8.dp))
 
-        if (isLoading) {
-            CircularProgressIndicator(color = Color.White)
-        }
+        if (isLoading) CircularProgressIndicator(color = Color.White)
 
         LazyColumn(modifier = Modifier.weight(1f)) {
             if (results.isNotEmpty()) {
@@ -138,18 +175,26 @@ fun MainScreen(repository: MedicationRepository) {
                 }
                 items(results) { med ->
                     Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .clickable {
-                                pendingMedication = med
-                                query = ""
-                            },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                            .clickable { infoMedication = med },
                         colors = CardDefaults.cardColors(containerColor = Color(0xCC1A2340))
                     ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(med.tradeName, style = MaterialTheme.typography.titleMedium, color = Color.White)
-                            med.inn?.let { Text("МНН: $it", color = Color.LightGray, style = MaterialTheme.typography.bodySmall) }
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(med.tradeName, style = MaterialTheme.typography.titleMedium, color = Color.White)
+                                if (!med.indications.isNullOrBlank()) {
+                                    Text(
+                                        med.indications.take(100) + if (med.indications.length > 100) "..." else "",
+                                        color = Color(0xFF90CAF9),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 2
+                                    )
+                                }
+                            }
+                            Icon(Icons.Default.Info, contentDescription = "Инфо", tint = Color.White)
                         }
                     }
                 }
@@ -164,9 +209,7 @@ fun MainScreen(repository: MedicationRepository) {
                 }
                 items(savedReminders) { rem ->
                     Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                             .clickable { editingReminder = rem },
                         colors = CardDefaults.cardColors(containerColor = Color(0xFF4CAF50))
                     ) {
@@ -177,19 +220,13 @@ fun MainScreen(repository: MedicationRepository) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(rem.medicationName, style = MaterialTheme.typography.titleMedium, color = Color.White)
                                 Text("Дозировка: ${rem.dosage}", color = Color.White, style = MaterialTheme.typography.bodySmall)
-                                Text(
-                                    "Время: %02d:%02d".format(rem.hour, rem.minute),
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.bodySmall
-                                )
+                                val dateStr = if (rem.targetDate > 0) {
+                                    SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(rem.targetDate) + " "
+                                } else ""
+                                Text("Время: ${dateStr}%02d:%02d".format(rem.hour, rem.minute),
+                                    color = Color.White, style = MaterialTheme.typography.bodySmall)
                             }
-                            IconButton(onClick = {
-                                AlarmScheduler.cancel(context, rem.id)
-                                scope.launch {
-                                    reminderDao.delete(rem)
-                                    refresh()
-                                }
-                            }) {
+                            IconButton(onClick = { reminderToDelete = rem }) {
                                 Icon(Icons.Default.Close, contentDescription = "Удалить", tint = Color.White)
                             }
                         }
@@ -199,13 +236,13 @@ fun MainScreen(repository: MedicationRepository) {
         }
     }
 
-    // Диалог добавления/редактирования
     val showDialog = pendingMedication != null || editingReminder != null
     if (showDialog) {
         val initialName = editingReminder?.medicationName ?: pendingMedication?.tradeName ?: ""
         val initialDosage = editingReminder?.dosage ?: ""
         val initialHour = editingReminder?.hour ?: 12
         val initialMinute = editingReminder?.minute ?: 0
+        val initialTargetDate = editingReminder?.targetDate ?: 0L
         val existingId = editingReminder?.id ?: 0L
 
         EditReminderDialog(
@@ -213,29 +250,73 @@ fun MainScreen(repository: MedicationRepository) {
             initialDosage = initialDosage,
             initialHour = initialHour,
             initialMinute = initialMinute,
-            onDismiss = {
-                pendingMedication = null
-                editingReminder = null
-            },
-            onSave = { name, dosage, hour, minute ->
+            initialTargetDate = initialTargetDate,
+            onDismiss = { pendingMedication = null; editingReminder = null },
+            onSave = { name, dosage, hour, minute, targetDate ->
                 scope.launch {
-                    val rem = Reminder(
-                        id = existingId,
-                        medicationName = name,
-                        dosage = dosage,
-                        hour = hour,
-                        minute = minute
-                    )
+                    val rem = Reminder(id = existingId, medicationName = name, dosage = dosage, hour = hour, minute = minute, targetDate = targetDate)
                     val savedId = reminderDao.insert(rem)
                     val finalRem = if (existingId == 0L) rem.copy(id = savedId) else rem
                     AlarmScheduler.schedule(context, finalRem)
+                    saveDosageToHistory(context, dosage)
                     refresh()
                 }
                 pendingMedication = null
                 editingReminder = null
+                query = ""
             }
         )
     }
+
+    infoMedication?.let { med ->
+        MedicationInfoDialog(
+            medication = med,
+            onDismiss = { infoMedication = null },
+            onAddReminder = { pendingMedication = med; infoMedication = null }
+        )
+    }
+
+    reminderToDelete?.let { rem ->
+        AlertDialog(
+            onDismissRequest = { reminderToDelete = null },
+            title = { Text("Удалить напоминание?") },
+            text = { Text("«${rem.medicationName}» будет удалено.\nЭто действие нельзя отменить.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch {
+                        AlarmScheduler.cancel(context, rem.id)
+                        reminderDao.delete(rem)
+                        refresh()
+                    }
+                    reminderToDelete = null
+                }) { Text("Удалить", color = Color(0xFFFF5252)) }
+            },
+            dismissButton = { TextButton(onClick = { reminderToDelete = null }) { Text("Отмена") } }
+        )
+    }
+}
+
+@Composable
+fun MedicationInfoDialog(medication: Medication, onDismiss: () -> Unit, onAddReminder: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(medication.tradeName, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.Black) },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                if (!medication.indications.isNullOrBlank()) {
+                    Text("Показания:", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.Black)
+                    Text(medication.indications, modifier = Modifier.padding(bottom = 10.dp), color = Color.Black)
+                } else {
+                    Text("Информация о показаниях отсутствует в базе.", color = Color.Gray, fontSize = 13.sp)
+                }
+                Text("⚠️ Это справочная информация, а не назначение. Все решения — только с врачом.",
+                    color = Color(0xFFFFA726), fontSize = 11.sp, textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = onAddReminder) { Text("Добавить напоминание") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -245,46 +326,132 @@ fun EditReminderDialog(
     initialDosage: String,
     initialHour: Int,
     initialMinute: Int,
+    initialTargetDate: Long,
     onDismiss: () -> Unit,
-    onSave: (name: String, dosage: String, hour: Int, minute: Int) -> Unit
+    onSave: (name: String, dosage: String, hour: Int, minute: Int, targetDate: Long) -> Unit
 ) {
+    val context = LocalContext.current
     var dosage by remember { mutableStateOf(initialDosage) }
     var hourText by remember { mutableStateOf(initialHour.toString()) }
     var minuteText by remember { mutableStateOf(String.format("%02d", initialMinute)) }
 
+    val isEveryDay = initialTargetDate == 0L
+    var isEveryDayState by remember { mutableStateOf(isEveryDay) }
+    var selectedDate by remember { mutableStateOf(if (initialTargetDate > 0) initialTargetDate else System.currentTimeMillis()) }
+    var showDatePicker by remember { mutableStateOf(false) }
+
+    val dosageHistory = remember { getDosageHistory(context) }
+    var expanded by remember { mutableStateOf(false) }
+    val dateFormat = remember { SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()) }
+
+    if (showDatePicker) {
+        val calendar = Calendar.getInstance().apply { timeInMillis = selectedDate }
+        DatePickerDialog(
+            context,
+            { _, year, month, dayOfMonth ->
+                val newCal = Calendar.getInstance().apply {
+                    set(Calendar.YEAR, year)
+                    set(Calendar.MONTH, month)
+                    set(Calendar.DAY_OF_MONTH, dayOfMonth)
+                    set(Calendar.HOUR_OF_DAY, hourText.toIntOrNull() ?: 12)
+                    set(Calendar.MINUTE, minuteText.toIntOrNull() ?: 0)
+                }
+                selectedDate = newCal.timeInMillis
+                showDatePicker = false
+            },
+            calendar.get(Calendar.YEAR),
+            calendar.get(Calendar.MONTH),
+            calendar.get(Calendar.DAY_OF_MONTH)
+        ).show()
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(initialName) },
+        title = { Text(initialName, color = Color.Black, fontWeight = FontWeight.Bold) },
         text = {
-            Column {
-                OutlinedTextField(
-                    value = dosage,
-                    onValueChange = { dosage = it },
-                    label = { Text("Дозировка (например, 1 таблетка)") },
-                    modifier = Modifier.fillMaxWidth()
-                )
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                ExposedDropdownMenuBox(
+                    expanded = expanded,
+                    onExpandedChange = { expanded = it }
+                ) {
+                    OutlinedTextField(
+                        value = dosage,
+                        onValueChange = { dosage = it },
+                        label = { Text("Дозировка") },
+                        modifier = Modifier.fillMaxWidth().menuAnchor(),
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.Black, unfocusedTextColor = Color.Black,
+                            focusedBorderColor = Color(0xFF4CAF50), unfocusedBorderColor = Color.Gray,
+                            focusedLabelColor = Color.Gray, unfocusedLabelColor = Color.Gray
+                        )
+                    )
+                    ExposedDropdownMenu(
+                        expanded = expanded,
+                        onDismissRequest = { expanded = false }
+                    ) {
+                        dosageHistory.forEach { item ->
+                            DropdownMenuItem(
+                                text = { Text(item, color = Color.Black) },
+                                onClick = { dosage = item; expanded = false }
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text("Каждый день", color = Color.Black, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = isEveryDayState,
+                        onCheckedChange = { isEveryDayState = it }
+                    )
+                }
+
                 Spacer(Modifier.height(8.dp))
+
+                if (!isEveryDayState) {
+                    OutlinedTextField(
+                        value = dateFormat.format(selectedDate),
+                        onValueChange = { },
+                        readOnly = true,
+                        label = { Text("Дата приема") },
+                        modifier = Modifier.fillMaxWidth().clickable { showDatePicker = true },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.Black, unfocusedTextColor = Color.Black,
+                            focusedBorderColor = Color(0xFF4CAF50), unfocusedBorderColor = Color.Gray,
+                            focusedLabelColor = Color.Gray, unfocusedLabelColor = Color.Gray
+                        )
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = hourText,
-                        onValueChange = {
-                            if (it.length <= 2 && it.all { c -> c.isDigit() }) hourText = it
-                        },
+                        onValueChange = { if (it.length <= 2 && it.all { c -> c.isDigit() }) hourText = it },
                         label = { Text("Часы") },
                         modifier = Modifier.weight(1f),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.Black, unfocusedTextColor = Color.Black,
+                            focusedLabelColor = Color.Gray, unfocusedLabelColor = Color.Gray
+                        )
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text(":", color = Color.White)
+                    Text(":", color = Color.Black, fontSize = 20.sp)
                     Spacer(Modifier.width(8.dp))
                     OutlinedTextField(
                         value = minuteText,
-                        onValueChange = {
-                            if (it.length <= 2 && it.all { c -> c.isDigit() }) minuteText = it
-                        },
+                        onValueChange = { if (it.length <= 2 && it.all { c -> c.isDigit() }) minuteText = it },
                         label = { Text("Минуты") },
                         modifier = Modifier.weight(1f),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.Black, unfocusedTextColor = Color.Black,
+                            focusedLabelColor = Color.Gray, unfocusedLabelColor = Color.Gray
+                        )
                     )
                 }
             }
@@ -293,11 +460,24 @@ fun EditReminderDialog(
             TextButton(onClick = {
                 val h = (hourText.toIntOrNull() ?: 12).coerceIn(0, 23)
                 val m = (minuteText.toIntOrNull() ?: 0).coerceIn(0, 59)
-                onSave(initialName, dosage, h, m)
+                val targetDate = if (isEveryDayState) 0L else selectedDate
+                onSave(initialName, dosage, h, m, targetDate)
             }) { Text("Сохранить") }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Отмена") }
-        }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
     )
+}
+
+private fun getDosageHistory(context: Context): List<String> {
+    val prefs = context.getSharedPreferences("dosage_history", Context.MODE_PRIVATE)
+    return prefs.getStringSet("history", emptySet())?.toList()?.sorted() ?: emptyList()
+}
+
+private fun saveDosageToHistory(context: Context, dosage: String) {
+    if (dosage.isBlank()) return
+    val prefs = context.getSharedPreferences("dosage_history", Context.MODE_PRIVATE)
+    val history = prefs.getStringSet("history", mutableSetOf())?.toMutableSet() ?: mutableSetOf()
+    history.remove(dosage)
+    history.add(dosage)
+    prefs.edit().putStringSet("history", history).apply()
 }

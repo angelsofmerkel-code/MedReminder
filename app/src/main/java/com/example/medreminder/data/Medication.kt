@@ -5,8 +5,8 @@ import androidx.room.PrimaryKey
 
 @Entity(tableName = "medications")
 data class Medication(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val tradeName: String,
-    val inn: String?,
-    val dosageForm: String?
+    @PrimaryKey val tradeName: String,
+    val inn: String? = null,
+    val dosageForm: String? = null,
+    val indications: String? = null
 )

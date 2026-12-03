@@ -9,55 +9,69 @@ import com.example.medreminder.data.Reminder
 import java.util.Calendar
 
 object AlarmScheduler {
-
     fun schedule(context: Context, reminder: Reminder) {
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val triggerAt = nextTriggerMillis(reminder.hour, reminder.minute)
-
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent = Intent(context, ReminderReceiver::class.java).apply {
-            putExtra("med_name", reminder.medicationName)
-            putExtra("dosage", reminder.dosage)
             putExtra("id", reminder.id)
-            putExtra("hour", reminder.hour)
-            putExtra("minute", reminder.minute)
         }
         val pending = PendingIntent.getBroadcast(
             context, reminder.id.toInt(), intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-            alarmManager.canScheduleExactAlarms() else true
-
-        if (canExact) {
-            // Точный будильник, который будит телефон даже в режиме сна
-            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
-        } else {
-            // Если точные будильники запрещены — хотя бы не в Doze-очередь
-            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
-        }
-    }
-
-    private fun nextTriggerMillis(hour: Int, minute: Int): Long {
         val calendar = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, hour)
-            set(Calendar.MINUTE, minute)
+            set(Calendar.HOUR_OF_DAY, reminder.hour)
+            set(Calendar.MINUTE, reminder.minute)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
+
+            if (reminder.targetDate > 0) {
+                timeInMillis = reminder.targetDate
+            }
+
+            // Если время уже прошло, переносим на следующий день
             if (timeInMillis <= System.currentTimeMillis()) {
                 add(Calendar.DAY_OF_YEAR, 1)
             }
         }
-        return calendar.timeInMillis
+
+        if (reminder.targetDate > 0) {
+            // Одноразовый будильник на конкретную дату
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, calendar.timeInMillis, pending)
+            } else {
+                am.setExact(AlarmManager.RTC_WAKEUP, calendar.timeInMillis, pending)
+            }
+        } else {
+            // Повторяющийся будильник (каждый день)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                am.setAlarmClock(AlarmManager.AlarmClockInfo(calendar.timeInMillis, pending), pending)
+            } else {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, calendar.timeInMillis, pending)
+            }
+        }
     }
 
     fun cancel(context: Context, reminderId: Long) {
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent = Intent(context, ReminderReceiver::class.java)
         val pending = PendingIntent.getBroadcast(
             context, reminderId.toInt(), intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        alarmManager.cancel(pending)
+        am.cancel(pending)
+    }
+
+    fun scheduleRepeat(context: Context, id: Long, medsText: String, delayMs: Long) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(context, ReminderReceiver::class.java).apply {
+            putExtra("reminder_ids", longArrayOf(id))
+            putExtra("medications", medsText)
+        }
+        val pending = PendingIntent.getBroadcast(
+            context, (id + 10000).toInt(), intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + delayMs, pending)
     }
 }
