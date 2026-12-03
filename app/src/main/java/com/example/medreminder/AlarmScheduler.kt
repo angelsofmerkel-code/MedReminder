@@ -25,25 +25,31 @@ object AlarmScheduler {
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
 
-            if (reminder.targetDate > 0) {
+            if (reminder.targetDate > 0L) {
+                // Одноразовое на дату: ставим РОВНО на targetDate, НЕ переносим
                 timeInMillis = reminder.targetDate
-            }
-
-            // Если время уже прошло, переносим на следующий день
-            if (timeInMillis <= System.currentTimeMillis()) {
-                add(Calendar.DAY_OF_YEAR, 1)
+            } else {
+                // Ежедневное: если время сегодня уже прошло — переносим на завтра
+                if (timeInMillis <= System.currentTimeMillis()) {
+                    add(Calendar.DAY_OF_YEAR, 1)
+                }
             }
         }
 
-        if (reminder.targetDate > 0) {
-            // Одноразовый будильник на конкретную дату
+        // Если дата в прошлом — не ставим будильник (уведомим пользователя отдельно)
+        if (calendar.timeInMillis <= System.currentTimeMillis()) {
+            return
+        }
+
+        if (reminder.targetDate > 0L) {
+            // Одноразовый точный будильник
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, calendar.timeInMillis, pending)
             } else {
                 am.setExact(AlarmManager.RTC_WAKEUP, calendar.timeInMillis, pending)
             }
         } else {
-            // Повторяющийся будильник (каждый день)
+            // Ежедневный системный будильник (проходит Doze и battery optimization)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 am.setAlarmClock(AlarmManager.AlarmClockInfo(calendar.timeInMillis, pending), pending)
             } else {
@@ -62,14 +68,14 @@ object AlarmScheduler {
         am.cancel(pending)
     }
 
-    fun scheduleRepeat(context: Context, id: Long, medsText: String, delayMs: Long) {
+    fun scheduleRepeat(context: Context, ids: LongArray, medsText: String, delayMs: Long) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent = Intent(context, ReminderReceiver::class.java).apply {
-            putExtra("reminder_ids", longArrayOf(id))
+            putExtra("reminder_ids", ids)
             putExtra("medications", medsText)
         }
         val pending = PendingIntent.getBroadcast(
-            context, (id + 10000).toInt(), intent,
+            context, ReminderReceiver.REPEAT_REQUEST_CODE, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + delayMs, pending)

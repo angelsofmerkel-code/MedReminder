@@ -2,7 +2,9 @@ package com.example.medreminder
 
 import android.Manifest
 import android.app.DatePickerDialog
+import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -62,6 +64,16 @@ class MainActivity : ComponentActivity() {
         ) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+
+        if (Build.VERSION.SDK_INT >= 34) {
+            val nm = getSystemService(NotificationManager::class.java)
+            if (!nm.canUseFullScreenIntent()) {
+                val intent = Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+                startActivity(intent)
+            }
+        }
+
         setContent {
             MaterialTheme {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -335,8 +347,7 @@ fun EditReminderDialog(
     var hourText by remember { mutableStateOf(initialHour.toString()) }
     var minuteText by remember { mutableStateOf(String.format("%02d", initialMinute)) }
 
-    val isEveryDay = initialTargetDate == 0L
-    var isEveryDayState by remember { mutableStateOf(isEveryDay) }
+    var isEveryDayState by remember { mutableStateOf(initialTargetDate == 0L) }
     var selectedDate by remember { mutableStateOf(if (initialTargetDate > 0) initialTargetDate else System.currentTimeMillis()) }
     var showDatePicker by remember { mutableStateOf(false) }
 
@@ -345,7 +356,7 @@ fun EditReminderDialog(
     val dateFormat = remember { SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()) }
 
     if (showDatePicker) {
-        val calendar = Calendar.getInstance().apply { timeInMillis = selectedDate }
+        val cal = Calendar.getInstance().apply { timeInMillis = selectedDate }
         DatePickerDialog(
             context,
             { _, year, month, dayOfMonth ->
@@ -353,15 +364,13 @@ fun EditReminderDialog(
                     set(Calendar.YEAR, year)
                     set(Calendar.MONTH, month)
                     set(Calendar.DAY_OF_MONTH, dayOfMonth)
-                    set(Calendar.HOUR_OF_DAY, hourText.toIntOrNull() ?: 12)
-                    set(Calendar.MINUTE, minuteText.toIntOrNull() ?: 0)
                 }
                 selectedDate = newCal.timeInMillis
                 showDatePicker = false
             },
-            calendar.get(Calendar.YEAR),
-            calendar.get(Calendar.MONTH),
-            calendar.get(Calendar.DAY_OF_MONTH)
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH),
+            cal.get(Calendar.DAY_OF_MONTH)
         ).show()
     }
 
