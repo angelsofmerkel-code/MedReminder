@@ -6,10 +6,8 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -50,16 +48,8 @@ import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private lateinit var repository: MedicationRepository
-
     private val notificationPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (!granted) {
-                // Если пользователь отказал — покажем диалог с переходом в настройки
-                showPermissionDeniedDialog = true
-            }
-        }
-
-    private var showPermissionDeniedDialog by mutableStateOf(false)
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -69,12 +59,18 @@ class MainActivity : ComponentActivity() {
 
         HolidayScheduler.scheduleNextGreeting(this)
 
-        // Запрашиваем POST_NOTIFICATIONS при первом запуске (Android 13+)
-        if (Build.VERSION.SDK_INT >= 33) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED
-            ) {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
+        if (Build.VERSION.SDK_INT >= 34) {
+            val nm = getSystemService(NotificationManager::class.java)
+            if (!nm.canUseFullScreenIntent()) {
+                val intent = Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+                startActivity(intent)
             }
         }
 
@@ -137,7 +133,6 @@ fun MainScreen(repository: MedicationRepository) {
         results = if (query.length > 1) repository.search(query) else emptyList()
     }
 
-    // Диалог если разрешение не дали
     if (showPermissionDialog) {
         AlertDialog(
             onDismissRequest = { showPermissionDialog = false },
@@ -146,8 +141,8 @@ fun MainScreen(repository: MedicationRepository) {
             confirmButton = {
                 TextButton(onClick = {
                     showPermissionDialog = false
-                    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    val intent = Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                        putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
                     context.startActivity(intent)
@@ -164,7 +159,6 @@ fun MainScreen(repository: MedicationRepository) {
     ) {
         Text("Мои напоминания", style = MaterialTheme.typography.headlineSmall, color = Color.White)
 
-        // Кнопка проверки разрешений (для отладки)
         Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -407,6 +401,7 @@ fun EditReminderDialog(
     var isEveryDayState by remember { mutableStateOf(initialTargetDate == 0L) }
     var selectedDate by remember { mutableStateOf(if (initialTargetDate > 0) initialTargetDate else System.currentTimeMillis()) }
     var showDatePicker by remember { mutableStateOf(false) }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
     val dosageHistory = remember { getDosageHistory(context) }
     var expanded by remember { mutableStateOf(false) }
@@ -421,6 +416,11 @@ fun EditReminderDialog(
                     set(Calendar.YEAR, year)
                     set(Calendar.MONTH, month)
                     set(Calendar.DAY_OF_MONTH, dayOfMonth)
+                    // Сохраняем выбранное время
+                    val h = hourText.toIntOrNull()?.coerceIn(0, 23) ?: 12
+                    val m = minuteText.toIntOrNull()?.coerceIn(0, 59) ?: 0
+                    set(Calendar.HOUR_OF_DAY, h)
+                    set(Calendar.MINUTE, m)
                 }
                 selectedDate = newCal.timeInMillis
                 showDatePicker = false
@@ -496,8 +496,17 @@ fun EditReminderDialog(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = hourText,
-                        onValueChange = { if (it.length <= 2 && it.all { c -> c.isDigit() }) hourText = it },
-                        label = { Text("Часы") },
+                        onValueChange = {
+                            // Разрешаем только цифры, максимум 2 символа
+                            val filtered = it.filter { c -> c.isDigit() }.take(2)
+                            hourText = filtered
+                            // Автоматическая коррекция: если > 23, обрезаем до 23
+                            val h = filtered.toIntOrNull()
+                            if (h != null && h > 23) {
+                                hourText = "23"
+                            }
+                        },
+                        label = { Text("Часы (0-23)") },
                         modifier = Modifier.weight(1f),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -510,8 +519,15 @@ fun EditReminderDialog(
                     Spacer(Modifier.width(8.dp))
                     OutlinedTextField(
                         value = minuteText,
-                        onValueChange = { if (it.length <= 2 && it.all { c -> c.isDigit() }) minuteText = it },
-                        label = { Text("Минуты") },
+                        onValueChange = {
+                            val filtered = it.filter { c -> c.isDigit() }.take(2)
+                            minuteText = filtered
+                            val m = filtered.toIntOrNull()
+                            if (m != null && m > 59) {
+                                minuteText = "59"
+                            }
+                        },
+                        label = { Text("Минуты (0-59)") },
                         modifier = Modifier.weight(1f),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -520,12 +536,21 @@ fun EditReminderDialog(
                         )
                     )
                 }
+
+                if (validationError != null) {
+                    Text(
+                        text = validationError ?: "",
+                        color = Color(0xFFFF5252),
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                val h = (hourText.toIntOrNull() ?: 12).coerceIn(0, 23)
-                val m = (minuteText.toIntOrNull() ?: 0).coerceIn(0, 59)
+                val h = hourText.toIntOrNull()?.coerceIn(0, 23) ?: 12
+                val m = minuteText.toIntOrNull()?.coerceIn(0, 59) ?: 0
                 val targetDate = if (isEveryDayState) 0L else selectedDate
                 onSave(initialName, dosage, h, m, targetDate)
             }) { Text("Сохранить") }

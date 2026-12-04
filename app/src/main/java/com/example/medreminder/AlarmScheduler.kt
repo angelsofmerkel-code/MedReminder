@@ -19,32 +19,37 @@ object AlarmScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val calendar = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, reminder.hour)
-            set(Calendar.MINUTE, reminder.minute)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
+        val calendar = Calendar.getInstance()
 
-            if (reminder.targetDate > 0L) {
-                timeInMillis = reminder.targetDate
-            } else {
-                if (timeInMillis <= System.currentTimeMillis()) {
-                    add(Calendar.DAY_OF_YEAR, 1)
-                }
+        if (reminder.targetDate > 0L) {
+            // Одноразовое на конкретную дату — используем targetDate как есть
+            calendar.timeInMillis = reminder.targetDate
+        } else {
+            // Ежедневное — ставим на указанное время
+            calendar.set(Calendar.HOUR_OF_DAY, reminder.hour)
+            calendar.set(Calendar.MINUTE, reminder.minute)
+            calendar.set(Calendar.SECOND, 0)
+            calendar.set(Calendar.MILLISECOND, 0)
+            // Если время сегодня уже прошло — переносим на завтра
+            if (calendar.timeInMillis <= System.currentTimeMillis()) {
+                calendar.add(Calendar.DAY_OF_YEAR, 1)
             }
         }
 
+        // Не ставим будильник в прошлом
         if (calendar.timeInMillis <= System.currentTimeMillis()) {
             return
         }
 
         if (reminder.targetDate > 0L) {
+            // Одноразовый точный будильник
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, calendar.timeInMillis, pending)
             } else {
                 am.setExact(AlarmManager.RTC_WAKEUP, calendar.timeInMillis, pending)
             }
         } else {
+            // Ежедневный системный будильник
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 am.setAlarmClock(AlarmManager.AlarmClockInfo(calendar.timeInMillis, pending), pending)
             } else {
