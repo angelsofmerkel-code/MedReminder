@@ -4,7 +4,6 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import com.example.medreminder.data.Reminder
 import java.util.Calendar
 
@@ -41,20 +40,27 @@ object AlarmScheduler {
             return
         }
 
-        if (reminder.targetDate > 0L) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        try {
+            if (reminder.targetDate > 0L) {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, calendar.timeInMillis, pending)
             } else {
-                am.setExact(AlarmManager.RTC_WAKEUP, calendar.timeInMillis, pending)
-            }
-        } else {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 am.setAlarmClock(AlarmManager.AlarmClockInfo(calendar.timeInMillis, pending), pending)
-            } else {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, calendar.timeInMillis, pending)
             }
+        } catch (_: SecurityException) {
+            // Нет разрешения на точные будильники: ставим неточный, лучше так, чем упасть
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, calendar.timeInMillis, pending)
         }
     }
+
+    /** Момент срабатывания одноразового напоминания (дата + часы и минуты). */
+    fun oneTimeTriggerMillis(reminder: Reminder): Long =
+        Calendar.getInstance().apply {
+            timeInMillis = reminder.targetDate
+            set(Calendar.HOUR_OF_DAY, reminder.hour)
+            set(Calendar.MINUTE, reminder.minute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
 
     fun cancel(context: Context, reminderId: Long) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -76,6 +82,11 @@ object AlarmScheduler {
             context, ReminderReceiver.REPEAT_REQUEST_CODE, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + delayMs, pending)
+        val at = System.currentTimeMillis() + delayMs
+        try {
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
+        } catch (_: SecurityException) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
+        }
     }
 }

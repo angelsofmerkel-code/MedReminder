@@ -45,8 +45,17 @@ private inline fun DrawScope.withClip(path: Path, block: DrawScope.() -> Unit) {
 fun HolidayOverlay(type: String, color: Int) {
     var t by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
-        val start = System.nanoTime()
-        while (true) withFrameNanos { now -> t = (now - start) / 1_000_000_000f }
+        // Анимация ~30 кадров/с вместо 60: заметно меньше нагрузки и расхода батареи
+        // (каждый кадр создаёт много Path и Brush), а на глаз разницы почти нет.
+        var start = -1L
+        var last = 0L
+        while (true) withFrameNanos { now ->
+            if (start < 0L) start = now
+            if (now - last >= 33_000_000L) {
+                last = now
+                t = (now - start) / 1_000_000_000f
+            }
+        }
     }
     val parts = remember(type) {
         val rnd = Random(type.hashCode())

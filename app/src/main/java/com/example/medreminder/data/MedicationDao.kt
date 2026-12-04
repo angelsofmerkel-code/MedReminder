@@ -25,5 +25,4 @@ interface MedicationDao {
     @Query("SELECT COUNT(*) FROM medications")
     suspend fun count(): Int
 
-    suspend fun replaceAll(medications: List<Medication>) { clear(); insertAll(medications) }
 }

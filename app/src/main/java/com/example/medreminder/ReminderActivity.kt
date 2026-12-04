@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Calendar
+import kotlinx.coroutines.launch
 
 class ReminderActivity : ComponentActivity() {
     private var reminderIds = mutableListOf<Long>()
@@ -133,12 +134,14 @@ class ReminderActivity : ComponentActivity() {
         am.cancel(repeatPending)
         (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(999)
 
-        if (reminderIds.isNotEmpty()) {
-            kotlinx.coroutines.runBlocking {
-                val db = com.example.medreminder.data.AppDatabase.getDatabase(this@ReminderActivity)
-                reminderIds.forEach { id ->
-                    val rem = db.reminderDao().getById(id)
-                    if (rem != null) db.reminderDao().update(rem.copy(lastTakenTimestamp = System.currentTimeMillis()))
+        val ids = reminderIds.toList()
+        if (ids.isNotEmpty()) {
+            val appContext = applicationContext
+            val now = System.currentTimeMillis()
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                val dao = com.example.medreminder.data.AppDatabase.getDatabase(appContext).reminderDao()
+                ids.forEach { id ->
+                    dao.getById(id)?.let { dao.update(it.copy(lastTakenTimestamp = now)) }
                 }
             }
         }

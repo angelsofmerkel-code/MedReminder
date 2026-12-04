@@ -11,42 +11,50 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.medreminder.data.AppDatabase
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class ReminderReceiver : BroadcastReceiver() {
 
     companion object {
         const val REPEAT_REQUEST_CODE = 99999
+        const val REPEAT_DELAY_MS = 15 * 60 * 1000L
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         val ids = intent.getLongArrayExtra("reminder_ids")
         val text = intent.getStringExtra("medications")
         if (ids != null && text != null) {
-            showReminder(context, ids.toMutableList(), text, isRepeat = true)
+            showReminder(context, ids.toMutableList(), text)
             return
         }
 
         val id = intent.getLongExtra("id", -1L)
         if (id < 0) return
 
-        runBlocking {
-            val db = AppDatabase.getDatabase(context)
-            val all = db.reminderDao().getAll()
-            val reminder = all.find { it.id == id }
-            if (reminder != null) {
-                val list = "💊 ${reminder.medicationName}\n📋 ${reminder.dosage}"
-                showReminder(context, mutableListOf(reminder.id), list, isRepeat = false)
-                if (reminder.targetDate > 0L) {
-                    db.reminderDao().delete(reminder)
-                } else {
-                    AlarmScheduler.schedule(context, reminder)
+        val appContext = context.applicationContext
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val db = AppDatabase.getDatabase(appContext)
+                val reminder = db.reminderDao().getById(id)
+                if (reminder != null) {
+                    val list = "💊 ${reminder.medicationName}\n📋 ${reminder.dosage}"
+                    showReminder(appContext, mutableListOf(reminder.id), list)
+                    // Одноразовые остаются в списке со статусом «Принято»,
+                    // ежедневные ставятся на следующий день
+                    if (reminder.targetDate == 0L) {
+                        AlarmScheduler.schedule(appContext, reminder)
+                    }
                 }
+            } finally {
+                pending.finish()
             }
         }
     }
 
-    private fun showReminder(context: Context, ids: MutableList<Long>, text: String, isRepeat: Boolean) {
+    private fun showReminder(context: Context, ids: MutableList<Long>, text: String) {
         NotificationHelper.createChannel(context)
         val actIntent = Intent(context, ReminderActivity::class.java).apply {
             putExtra("reminder_ids", ids.toLongArray())
@@ -74,6 +82,8 @@ class ReminderReceiver : BroadcastReceiver() {
             (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(999, n)
         }
         try { context.startActivity(actIntent) } catch (_: Exception) {}
-        if (!isRepeat) AlarmScheduler.scheduleRepeat(context, ids.toLongArray(), text, 15 * 60 * 1000L)
+        // Повторяем каждые 15 минут, пока пользователь не нажмёт «Принял»
+        // (ReminderActivity.acceptAndClose отменяет этот будильник)
+        AlarmScheduler.scheduleRepeat(context, ids.toLongArray(), text, REPEAT_DELAY_MS)
     }
 }

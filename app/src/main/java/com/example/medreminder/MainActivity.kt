@@ -162,6 +162,17 @@ fun MainScreen(repository: MedicationRepository) {
     var showPermissionDialog by remember { mutableStateOf(false) }
     val holiday = remember { HolidayManager.currentHoliday() }
 
+    var permTick by remember { mutableStateOf(0) }
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) permTick++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    @Suppress("UNUSED_VARIABLE") val permTickRead = permTick
+
     val notificationsGranted = Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     val exactAlarmsGranted = Build.VERSION.SDK_INT < 31 ||
@@ -301,7 +312,9 @@ fun MainScreen(repository: MedicationRepository) {
                         set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
                         set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
                     }.timeInMillis
-                    val takenToday = rem.lastTakenTimestamp >= today
+                    val oneTimePast = rem.targetDate > 0L &&
+                            AlarmScheduler.oneTimeTriggerMillis(rem) <= System.currentTimeMillis()
+                    val takenToday = oneTimePast || rem.lastTakenTimestamp >= today
 
                     Card(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { editingReminder = rem },
@@ -318,7 +331,7 @@ fun MainScreen(repository: MedicationRepository) {
                                 Text("Время: ${dateStr}%02d:%02d".format(rem.hour, rem.minute),
                                     color = Color.White, style = MaterialTheme.typography.bodySmall)
                                 if (takenToday) {
-                                    Text("✅ Сегодня принято", color = Color(0xFFC8E6C9),
+                                    Text(if (oneTimePast) "✅ Принято" else "✅ Сегодня принято", color = Color(0xFFC8E6C9),
                                         style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(top = 4.dp))
                                 }
@@ -349,9 +362,16 @@ fun MainScreen(repository: MedicationRepository) {
             onDismiss = { pendingMedication = null; editingReminder = null },
             onSave = { name, dosage, hour, minute, targetDate ->
                 scope.launch {
-                    val rem = Reminder(existingId, name, dosage, hour, minute, targetDate)
-                    val savedId = reminderDao.insert(rem)
-                    val finalRem = if (existingId == 0L) rem.copy(id = savedId) else rem
+                    val finalRem = if (existingId == 0L) {
+                        val rem = Reminder(0L, name, dosage, hour, minute, targetDate)
+                        rem.copy(id = reminderDao.insert(rem))
+                    } else {
+                        val old = reminderDao.getById(existingId)
+                        val rem = Reminder(existingId, name, dosage, hour, minute, targetDate,
+                            old?.lastTakenTimestamp ?: 0L)
+                        reminderDao.update(rem)
+                        rem
+                    }
                     AlarmScheduler.schedule(context, finalRem)
                     saveDosageToHistory(context, dosage)
                     refresh()
@@ -436,18 +456,22 @@ fun EditReminderDialog(
     val dateFormat = remember { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()) }
 
     if (showDatePicker) {
-        val cal = Calendar.getInstance().apply { timeInMillis = selectedDate }
-        DatePickerDialog(context, { _, year, month, dayOfMonth ->
-            val h = hourText.toIntOrNull()?.coerceIn(0, 23) ?: 0
-            val m = minuteText.toIntOrNull()?.coerceIn(0, 59) ?: 0
-            val newCal = Calendar.getInstance().apply {
-                set(Calendar.YEAR, year); set(Calendar.MONTH, month); set(Calendar.DAY_OF_MONTH, dayOfMonth)
-                set(Calendar.HOUR_OF_DAY, h); set(Calendar.MINUTE, m)
-                set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-            }
-            selectedDate = newCal.timeInMillis
-            showDatePicker = false
-        }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show()
+        // Показываем системный диалог один раз на каждое открытие, а не при каждой перекомпозиции
+        LaunchedEffect(Unit) {
+            val cal = Calendar.getInstance().apply { timeInMillis = selectedDate }
+            DatePickerDialog(context, { _, year, month, dayOfMonth ->
+                val h = hourText.toIntOrNull()?.coerceIn(0, 23) ?: 0
+                val m = minuteText.toIntOrNull()?.coerceIn(0, 59) ?: 0
+                val newCal = Calendar.getInstance().apply {
+                    set(Calendar.YEAR, year); set(Calendar.MONTH, month); set(Calendar.DAY_OF_MONTH, dayOfMonth)
+                    set(Calendar.HOUR_OF_DAY, h); set(Calendar.MINUTE, m)
+                    set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+                }
+                selectedDate = newCal.timeInMillis
+            }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).apply {
+                setOnDismissListener { showDatePicker = false }
+            }.show()
+        }
     }
 
     AlertDialog(

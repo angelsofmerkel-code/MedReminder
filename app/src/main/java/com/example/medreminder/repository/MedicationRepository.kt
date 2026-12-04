@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.medreminder.data.AppDatabase
 import com.example.medreminder.data.DbMeta
 import com.example.medreminder.data.Medication
+import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
@@ -25,6 +26,8 @@ class MedicationRepository(private val context: Context) {
         private const val KEY_LAST_UPDATE = "last_update_ts"
         private const val KEY_COUNT = "med_count"
         private const val REFRESH_DAYS = 30L
+        /** Защита: если из сети пришло слишком мало строк, базу не затираем. */
+        private const val MIN_VALID_ROWS = 1000
     }
 
     suspend fun search(query: String): List<Medication> = withContext(Dispatchers.IO) { dao.search(query) }
@@ -47,7 +50,7 @@ class MedicationRepository(private val context: Context) {
                 context.resources.getIdentifier("drugs_database", "raw", context.packageName)
             )
             val parsed = parseCsv(input)
-            dao.replaceAll(parsed)
+            replaceAll(parsed)
             markUpdated()
             Result.success(Unit)
         } catch (e: Exception) { Result.failure(e) }
@@ -56,16 +59,32 @@ class MedicationRepository(private val context: Context) {
     suspend fun updateDataFromNetwork(): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val con = URL(remoteUrl).openConnection() as HttpURLConnection
-            con.requestMethod = "GET"
-            con.connectTimeout = 15000
-            con.readTimeout = 60000
-            if (con.responseCode == 200) {
+            try {
+                con.requestMethod = "GET"
+                con.connectTimeout = 15000
+                con.readTimeout = 60000
+                if (con.responseCode != 200) {
+                    return@withContext Result.failure(Exception("Server error: ${con.responseCode}"))
+                }
                 val incoming = parseCsv(con.inputStream)
-                dao.replaceAll(incoming)
+                if (incoming.size < MIN_VALID_ROWS) {
+                    return@withContext Result.failure(Exception("Слишком мало записей: ${incoming.size}"))
+                }
+                replaceAll(incoming)
                 markUpdated()
                 Result.success(Unit)
-            } else Result.failure(Exception("Server error: ${con.responseCode}"))
+            } finally {
+                con.disconnect()
+            }
         } catch (e: Exception) { Result.failure(e) }
+    }
+
+    /** Очистка и вставка в одной транзакции: при сбое старые данные останутся. */
+    private suspend fun replaceAll(items: List<Medication>) {
+        db.withTransaction {
+            dao.clear()
+            dao.insertAll(items)
+        }
     }
 
     private suspend fun markUpdated() {
