@@ -1,13 +1,16 @@
 package com.example.medreminder
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.DatePickerDialog
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -48,8 +51,20 @@ import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private lateinit var repository: MedicationRepository
+
+    // Лаунчер для запроса POST_NOTIFICATIONS
     private val notificationPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (!granted) {
+                // Пользователь отказал — покажем диалог с переходом в настройки
+                showPermissionDialog = true
+            }
+        }
+
+    // Флаги для диалогов
+    private var showPermissionDialog by mutableStateOf(false)
+    private var showExactAlarmDialog by mutableStateOf(false)
+    private var showFullScreenDialog by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -59,20 +74,8 @@ class MainActivity : ComponentActivity() {
 
         HolidayScheduler.scheduleNextGreeting(this)
 
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-
-        if (Build.VERSION.SDK_INT >= 34) {
-            val nm = getSystemService(NotificationManager::class.java)
-            if (!nm.canUseFullScreenIntent()) {
-                val intent = Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
-                startActivity(intent)
-            }
-        }
+        // Запрашиваем все разрешения при первом запуске
+        requestAllPermissions()
 
         setContent {
             MaterialTheme {
@@ -87,6 +90,81 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun requestAllPermissions() {
+        // 1. POST_NOTIFICATIONS (Android 13+) — запрашиваем через системный диалог
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+
+        // 2. SCHEDULE_EXACT_ALARM (Android 12+) — проверяем и ведём в настройки
+        if (Build.VERSION.SDK_INT >= 31) {
+            val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            if (!alarmManager.canScheduleExactAlarms()) {
+                showExactAlarmDialog = true
+            }
+        }
+
+        // 3. USE_FULL_SCREEN_INTENT (Android 14+) — проверяем и ведём в настройки
+        if (Build.VERSION.SDK_INT >= 34) {
+            val nm = getSystemService(NotificationManager::class.java)
+            if (!nm.canUseFullScreenIntent()) {
+                showFullScreenDialog = true
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // После возврата из настроек — перепроверяем
+        if (Build.VERSION.SDK_INT >= 31) {
+            val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            if (alarmManager.canScheduleExactAlarms()) {
+                showExactAlarmDialog = false
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 34) {
+            val nm = getSystemService(NotificationManager::class.java)
+            if (nm.canUseFullScreenIntent()) {
+                showFullScreenDialog = false
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED
+            ) {
+                showPermissionDialog = false
+            }
+        }
+    }
+
+    private fun openNotificationSettings() {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startActivity(intent)
+    }
+
+    private fun openExactAlarmSettings() {
+        val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+            data = Uri.parse("package:$packageName")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startActivity(intent)
+    }
+
+    private fun openFullScreenIntentSettings() {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startActivity(intent)
     }
 }
 
@@ -109,7 +187,6 @@ fun MainScreen(repository: MedicationRepository) {
     var isUpdating by remember { mutableStateOf(false) }
     var lastUpdate by remember { mutableStateOf<String?>(null) }
     var medCount by remember { mutableStateOf(0) }
-    var showPermissionDialog by remember { mutableStateOf(false) }
     val holiday = remember { HolidayManager.currentHoliday() }
 
     suspend fun refresh() {
@@ -133,60 +210,10 @@ fun MainScreen(repository: MedicationRepository) {
         results = if (query.length > 1) repository.search(query) else emptyList()
     }
 
-    if (showPermissionDialog) {
-        AlertDialog(
-            onDismissRequest = { showPermissionDialog = false },
-            title = { Text("Нужно разрешение на уведомления") },
-            text = { Text("Чтобы напоминания работали, включи разрешение «Уведомления» в настройках приложения.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    showPermissionDialog = false
-                    val intent = Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                        putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    context.startActivity(intent)
-                }) { Text("Открыть настройки") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPermissionDialog = false }) { Text("Позже") }
-            }
-        )
-    }
-
     Column(
         modifier = Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)
     ) {
         Text("Мои напоминания", style = MaterialTheme.typography.headlineSmall, color = Color.White)
-
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = if (Build.VERSION.SDK_INT >= 33) {
-                    val granted = ContextCompat.checkSelfPermission(
-                        context, Manifest.permission.POST_NOTIFICATIONS
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (granted) "✅ Уведомления разрешены" else "❌ Уведомления запрещены"
-                } else "✅ Разрешения ок (Android < 13)",
-                color = if (Build.VERSION.SDK_INT >= 33 &&
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
-                    != PackageManager.PERMISSION_GRANTED
-                ) Color(0xFFFF5252) else Color(0xFF69F0AE),
-                fontSize = 12.sp
-            )
-            if (Build.VERSION.SDK_INT >= 33 &&
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED
-            ) {
-                TextButton(
-                    onClick = { showPermissionDialog = true },
-                    colors = ButtonDefaults.textButtonColors(contentColor = Color.White)
-                ) { Text("Исправить", fontSize = 12.sp) }
-            }
-        }
 
         if (holiday != null) {
             Card(
@@ -399,7 +426,6 @@ fun EditReminderDialog(
     var minuteText by remember { mutableStateOf(String.format("%02d", initialMinute)) }
 
     var isEveryDayState by remember { mutableStateOf(initialTargetDate == 0L) }
-    // Если есть сохранённая дата — используем её, иначе — сегодня в указанное время
     var selectedDate by remember {
         mutableStateOf(
             if (initialTargetDate > 0) initialTargetDate
@@ -424,7 +450,6 @@ fun EditReminderDialog(
         DatePickerDialog(
             context,
             { _, year, month, dayOfMonth ->
-                // Берём текущие часы/минуты из полей ввода и применяем к выбранной дате
                 val h = hourText.toIntOrNull()?.coerceIn(0, 23) ?: 0
                 val m = minuteText.toIntOrNull()?.coerceIn(0, 59) ?: 0
                 val newCal = Calendar.getInstance().apply {
@@ -515,8 +540,6 @@ fun EditReminderDialog(
                             hourText = filtered
                             val h = filtered.toIntOrNull()
                             if (h != null && h > 23) hourText = "23"
-                            // Обновляем selectedDate при изменении часов
-
                         },
                         label = { Text("Часы (0-23)") },
                         modifier = Modifier.weight(1f),
@@ -536,8 +559,6 @@ fun EditReminderDialog(
                             minuteText = filtered
                             val m = filtered.toIntOrNull()
                             if (m != null && m > 59) minuteText = "59"
-
-
                         },
                         label = { Text("Минуты (0-59)") },
                         modifier = Modifier.weight(1f),
