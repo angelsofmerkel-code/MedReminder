@@ -53,15 +53,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var repository: MedicationRepository
     private var permissionsRequested = false
 
-    private val notificationPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (!granted) {
-                // Если отказали — покажем диалог
-                (this as? MainActivity)?.showPermissionDialog = true
-            }
-        }
-
-    var showPermissionDialog by mutableStateOf(false)
+    private val permissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        // После ответа пользователя — перепроверим
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -95,16 +91,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestAllPermissions() {
+        val permissionsToRequest = mutableListOf<String>()
+
         // 1. POST_NOTIFICATIONS (Android 13+)
         if (Build.VERSION.SDK_INT >= 33) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED
             ) {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                permissionsToRequest.add(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
 
-        // 2. SCHEDULE_EXACT_ALARM (Android 12+)
+        // 2. SCHEDULE_EXACT_ALARM (Android 12+) — ведём в настройки
         if (Build.VERSION.SDK_INT >= 31) {
             val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
             if (!alarmManager.canScheduleExactAlarms()) {
@@ -115,7 +113,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // 3. USE_FULL_SCREEN_INTENT (Android 14+)
+        // 3. USE_FULL_SCREEN_INTENT (Android 14+) — ведём в настройки
         if (Build.VERSION.SDK_INT >= 34) {
             val nm = getSystemService(NotificationManager::class.java)
             if (!nm.canUseFullScreenIntent()) {
@@ -124,6 +122,10 @@ class MainActivity : ComponentActivity() {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 })
             }
+        }
+
+        if (permissionsToRequest.isNotEmpty()) {
+            permissionsLauncher.launch(permissionsToRequest.toTypedArray())
         }
     }
 }
@@ -147,7 +149,20 @@ fun MainScreen(repository: MedicationRepository) {
     var isUpdating by remember { mutableStateOf(false) }
     var lastUpdate by remember { mutableStateOf<String?>(null) }
     var medCount by remember { mutableStateOf(0) }
+    var showPermissionDialog by remember { mutableStateOf(false) }
     val holiday = remember { HolidayManager.currentHoliday() }
+
+    // Проверяем статус разрешений
+    val notificationsGranted = Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    val exactAlarmsGranted = Build.VERSION.SDK_INT < 31 ||
+            (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms()
+
+    val fullScreenGranted = Build.VERSION.SDK_INT < 34 ||
+            (context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() ?: true)
+
+    val allGranted = notificationsGranted && exactAlarmsGranted && fullScreenGranted
 
     suspend fun refresh() {
         savedReminders = reminderDao.getAll()
@@ -170,10 +185,59 @@ fun MainScreen(repository: MedicationRepository) {
         results = if (query.length > 1) repository.search(query) else emptyList()
     }
 
+    // Диалог если разрешения не дали
+    if (showPermissionDialog) {
+        AlertDialog(
+            onDismissRequest = { showPermissionDialog = false },
+            title = { Text("Нужны разрешения для работы приложения") },
+            text = {
+                Column {
+                    if (!notificationsGranted) Text("• Уведомления — выключены")
+                    if (!exactAlarmsGranted) Text("• Точные будильники — выключены")
+                    if (!fullScreenGranted) Text("• Полноэкранные уведомления — выключены")
+                    Spacer(Modifier.height(8.dp))
+                    Text("Без этих разрешений напоминания не будут срабатывать.")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showPermissionDialog = false
+                    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                }) { Text("Открыть настройки") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPermissionDialog = false }) { Text("Позже") }
+            }
+        )
+    }
+
     Column(
         modifier = Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)
     ) {
         Text("Мои напоминания", style = MaterialTheme.typography.headlineSmall, color = Color.White)
+
+        // Индикатор разрешений
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (allGranted) "✅ Все разрешения получены" else "❌ Не все разрешения получены",
+                color = if (allGranted) Color(0xFF69F0AE) else Color(0xFFFF5252),
+                fontSize = 12.sp
+            )
+            if (!allGranted) {
+                TextButton(
+                    onClick = { showPermissionDialog = true },
+                    colors = ButtonDefaults.textButtonColors(contentColor = Color.White)
+                ) { Text("Исправить", fontSize = 12.sp) }
+            }
+        }
 
         if (holiday != null) {
             Card(
@@ -326,7 +390,6 @@ fun MainScreen(repository: MedicationRepository) {
         )
     }
 
-    // Диалог удаления — показываем только для конкретного напоминания
     reminderToDelete?.let { rem ->
         AlertDialog(
             onDismissRequest = { reminderToDelete = null },

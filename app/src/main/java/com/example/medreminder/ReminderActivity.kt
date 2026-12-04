@@ -2,6 +2,7 @@ package com.example.medreminder
 
 import android.app.AlarmManager
 import android.app.KeyguardManager
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -9,7 +10,6 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
-import android.media.Ringtone
 import android.media.RingtoneManager
 import android.os.Build
 import android.os.Bundle
@@ -35,20 +35,27 @@ import androidx.compose.ui.unit.sp
 import java.util.Calendar
 
 class ReminderActivity : ComponentActivity() {
-    private var reminderIds = mutableListOf<Long>()
-    private var medicationsText = ""
-    private var ringtone: Ringtone? = null
+
+    companion object {
+        private const val CHANNEL_ID = "reminder_alarm_channel"
+        private const val NOTIFICATION_ID = 999
+    }
+
+    private var mediaPlayer: MediaPlayer? = null
     private var vibrator: Vibrator? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var audioManager: AudioManager? = null
+    private var previousVolume: Int = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // 1. Разблокировка экрана
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
-            (getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager)
-                .requestDismissKeyguard(this, null)
+            val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+            keyguardManager.requestDismissKeyguard(this, null)
         } else {
             @Suppress("DEPRECATION")
             window.addFlags(
@@ -59,20 +66,31 @@ class ReminderActivity : ComponentActivity() {
             )
         }
 
+        // 2. WakeLock — держим экран включённым
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(
             PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
                     PowerManager.ACQUIRE_CAUSES_WAKEUP or
                     PowerManager.ON_AFTER_RELEASE,
-            "MedReminder:AlarmLock"
+            "MedReminder:AlarmWakeLock"
         )
         wakeLock?.acquire(10 * 60 * 1000L)
 
-        reminderIds = intent.getLongArrayExtra("reminder_ids")?.toMutableList() ?: mutableListOf()
-        medicationsText = intent.getStringExtra("medications") ?: "Лекарство"
+        // 3. Получаем данные
+        val reminderIds = intent.getLongArrayExtra("reminder_ids")?.toMutableList() ?: mutableListOf()
+        val medicationsText = intent.getStringExtra("medications") ?: "Лекарство"
 
-        startAlarmSoundAndVibration()
+        // 4. Создаём канал уведомлений (ОБЯЗАТЕЛЬНО со звуком!)
+        createAlarmChannel()
 
+        // 5. Показываем уведомление в трее
+        showNotification(reminderIds, medicationsText)
+
+        // 6. Запускаем звук и вибрацию
+        startAlarmSound()
+        startVibration()
+
+        // 7. UI
         setContent {
             val holiday = HolidayManager.currentHoliday()
             val greeting = holiday?.phrase ?: CarePhrases.get(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
@@ -84,10 +102,14 @@ class ReminderActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop
                 )
-                if (holiday != null) HolidayOverlay(holiday.overlay, holiday.color)
+                if (holiday != null) {
+                    HolidayOverlay(holiday.overlay, holiday.color)
+                }
 
                 Column(
-                    modifier = Modifier.fillMaxSize().padding(32.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
@@ -108,8 +130,10 @@ class ReminderActivity : ComponentActivity() {
                         modifier = Modifier.padding(bottom = 40.dp)
                     )
                     Button(
-                        onClick = { acceptAndClose() },
-                        modifier = Modifier.fillMaxWidth().height(60.dp),
+                        onClick = { stopAlarmAndFinish() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(60.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4CAF50))
                     ) {
                         Text(
@@ -123,85 +147,210 @@ class ReminderActivity : ComponentActivity() {
         }
     }
 
-    private fun acceptAndClose() {
-        val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val repeatIntent = Intent(this, ReminderReceiver::class.java)
-        val repeatPending = PendingIntent.getBroadcast(
-            this, ReminderReceiver.REPEAT_REQUEST_CODE, repeatIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        am.cancel(repeatPending)
-        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(999)
-        finish()
-    }
+    private fun createAlarmChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-    private fun startAlarmSoundAndVibration() {
-        // Звук через Ringtone (надёжнее чем MediaPlayer)
-        try {
-            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            // Удаляем старый канал если был (чтобы применить новые настройки)
+            notificationManager.deleteNotificationChannel("reminder_channel_v5")
 
-            if (alarmUri != null) {
-                ringtone = RingtoneManager.getRingtone(this, alarmUri)?.apply {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_ALARM)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                .build()
-                        )
-                    }
-                    volume = 1.0f
-                    play()
+            val alarmSoundUri = RingtoneManager.getActualDefaultRingtoneUri(
+                this,
+                RingtoneManager.TYPE_ALARM
+            ) ?: RingtoneManager.getActualDefaultRingtoneUri(
+                this,
+                RingtoneManager.TYPE_NOTIFICATION
+            )
+
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Будильник напоминания",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Полноэкранные напоминания о лекарствах"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 500, 300, 500, 300, 500)
+                setBypassDnd(true)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                if (alarmSoundUri != null) {
+                    setSound(
+                        alarmSoundUri,
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
                 }
             }
-        } catch (e: Exception) {
-            // Fallback на MediaPlayer
+            notificationManager.createNotificationChannel(channel)
+        }
+    }
+
+    private fun showNotification(reminderIds: MutableList<Long>, medicationsText: String) {
+        val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+        val fullScreenIntent = Intent(this, ReminderActivity::class.java).apply {
+            putExtra("reminder_ids", reminderIds.toLongArray())
+            putExtra("medications", medicationsText)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val fullScreenPendingIntent = PendingIntent.getActivity(
+            this,
+            77777,
+            fullScreenIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = androidx.core.app.NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle("⏰ Пора принять лекарства")
+            .setContentText(medicationsText.take(100))
+            .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(medicationsText))
+            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_MAX)
+            .setCategory(androidx.core.app.NotificationCompat.CATEGORY_ALARM)
+            .setFullScreenIntent(fullScreenPendingIntent, true)
+            .setContentIntent(fullScreenPendingIntent)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setVibrate(longArrayOf(0, 500, 300, 500, 300, 500))
+            .build()
+
+        notificationManager.notify(NOTIFICATION_ID, notification)
+    }
+
+    private fun startAlarmSound() {
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+        // Сохраняем текущую громкость и ставим максимум
+        previousVolume = audioManager?.getStreamVolume(AudioManager.STREAM_ALARM) ?: 0
+        val maxVolume = audioManager?.getStreamMaxVolume(AudioManager.STREAM_ALARM) ?: 15
+        audioManager?.setStreamVolume(AudioManager.STREAM_ALARM, maxVolume, 0)
+
+        // Получаем URI будильника
+        val alarmUri = RingtoneManager.getActualDefaultRingtoneUri(
+            this,
+            RingtoneManager.TYPE_ALARM
+        ) ?: RingtoneManager.getActualDefaultRingtoneUri(
+            this,
+            RingtoneManager.TYPE_NOTIFICATION
+        )
+
+        if (alarmUri != null) {
             try {
-                val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                if (alarmUri != null) {
-                    val player = MediaPlayer.create(this, alarmUri)?.apply {
+                mediaPlayer = MediaPlayer().apply {
+                    setDataSource(this@ReminderActivity, alarmUri)
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    isLooping = true
+                    setVolume(1.0f, 1.0f)
+                    prepare()
+                    start()
+                }
+            } catch (e: Exception) {
+                // Fallback
+                try {
+                    mediaPlayer?.release()
+                    mediaPlayer = MediaPlayer.create(this, alarmUri)?.apply {
                         setAudioStreamType(AudioManager.STREAM_ALARM)
                         setVolume(1.0f, 1.0f)
                         isLooping = true
                         start()
                     }
+                } catch (e2: Exception) {
+                    // Не удалось запустить звук
                 }
-            } catch (_: Exception) {}
+            }
         }
+    }
 
-        // Вибрация
-        vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+    private fun startVibration() {
+        vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
-        else
+        } else {
             @Suppress("DEPRECATION")
             getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+        }
 
         val pattern = longArrayOf(0, 500, 300, 500, 300, 500, 300, 500)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            vibrator?.vibrate(
+                VibrationEffect.createWaveform(pattern, 0)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            vibrator?.vibrate(pattern, 0)
+        }
+    }
+
+    private fun stopAlarmAndFinish() {
+        // Останавливаем звук
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                vibrator?.vibrate(VibrationEffect.createWaveform(pattern, 0))
-            else
-                @Suppress("DEPRECATION")
-                vibrator?.vibrate(pattern, 0)
-        } catch (_: Exception) {}
-    }
+            mediaPlayer?.stop()
+            mediaPlayer?.release()
+        } catch (e: Exception) {
+        }
+        mediaPlayer = null
 
-    private fun stopAlarm() {
-        try { ringtone?.stop() } catch (_: Exception) {}
-        ringtone = null
-        try { vibrator?.cancel() } catch (_: Exception) {}
+        // Останавливаем вибрацию
+        try {
+            vibrator?.cancel()
+        } catch (e: Exception) {
+        }
         vibrator = null
+
+        // Возвращаем громкость
+        audioManager?.setStreamVolume(AudioManager.STREAM_ALARM, previousVolume, 0)
+
+        // Отменяем повтор через 15 минут
+        val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val repeatIntent = Intent(this, ReminderReceiver::class.java)
+        val repeatPending = PendingIntent.getBroadcast(
+            this,
+            ReminderReceiver.REPEAT_REQUEST_CODE,
+            repeatIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        am.cancel(repeatPending)
+
+        // Убираем уведомление
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.cancel(NOTIFICATION_ID)
+
+        finish()
     }
 
-    override fun onPause() { super.onPause(); stopAlarm() }
+    override fun onPause() {
+        super.onPause()
+        stopAlarmAndFinish()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
-        stopAlarm()
-        try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
+        try {
+            mediaPlayer?.stop()
+            mediaPlayer?.release()
+        } catch (e: Exception) {
+        }
+        mediaPlayer = null
+        try {
+            vibrator?.cancel()
+        } catch (e: Exception) {
+        }
+        vibrator = null
+        try {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (e: Exception) {
+        }
+        wakeLock = null
     }
 
     @Deprecated("Deprecated in Java")
-    override fun onBackPressed() { finish() }
+    override fun onBackPressed() {
+        stopAlarmAndFinish()
+    }
 }
