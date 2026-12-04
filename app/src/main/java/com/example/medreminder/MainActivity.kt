@@ -51,12 +51,17 @@ import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private lateinit var repository: MedicationRepository
+    private var permissionsRequested = false
 
-    private val permissionsLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { _ ->
-        checkAndRequestRemainingPermissions()
-    }
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (!granted) {
+                // Если отказали — покажем диалог
+                (this as? MainActivity)?.showPermissionDialog = true
+            }
+        }
+
+    var showPermissionDialog by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -65,8 +70,6 @@ class MainActivity : ComponentActivity() {
         repository = MedicationRepository(applicationContext)
 
         HolidayScheduler.scheduleNextGreeting(this)
-
-        requestAllPermissions()
 
         setContent {
             MaterialTheme {
@@ -83,17 +86,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun requestAllPermissions() {
-        val permissionsToRequest = mutableListOf<String>()
+    override fun onResume() {
+        super.onResume()
+        if (!permissionsRequested) {
+            permissionsRequested = true
+            requestAllPermissions()
+        }
+    }
 
+    private fun requestAllPermissions() {
+        // 1. POST_NOTIFICATIONS (Android 13+)
         if (Build.VERSION.SDK_INT >= 33) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED
             ) {
-                permissionsToRequest.add(Manifest.permission.POST_NOTIFICATIONS)
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
 
+        // 2. SCHEDULE_EXACT_ALARM (Android 12+)
         if (Build.VERSION.SDK_INT >= 31) {
             val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
             if (!alarmManager.canScheduleExactAlarms()) {
@@ -104,6 +115,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        // 3. USE_FULL_SCREEN_INTENT (Android 14+)
         if (Build.VERSION.SDK_INT >= 34) {
             val nm = getSystemService(NotificationManager::class.java)
             if (!nm.canUseFullScreenIntent()) {
@@ -113,36 +125,6 @@ class MainActivity : ComponentActivity() {
                 })
             }
         }
-
-        if (permissionsToRequest.isNotEmpty()) {
-            permissionsLauncher.launch(permissionsToRequest.toTypedArray())
-        }
-    }
-
-    private fun checkAndRequestRemainingPermissions() {
-        if (Build.VERSION.SDK_INT >= 31) {
-            val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            if (!alarmManager.canScheduleExactAlarms()) {
-                startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                    data = Uri.parse("package:$packageName")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                })
-            }
-        }
-        if (Build.VERSION.SDK_INT >= 34) {
-            val nm = getSystemService(NotificationManager::class.java)
-            if (!nm.canUseFullScreenIntent()) {
-                startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                })
-            }
-        }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        checkAndRequestRemainingPermissions()
     }
 }
 
@@ -344,6 +326,7 @@ fun MainScreen(repository: MedicationRepository) {
         )
     }
 
+    // Диалог удаления — показываем только для конкретного напоминания
     reminderToDelete?.let { rem ->
         AlertDialog(
             onDismissRequest = { reminderToDelete = null },

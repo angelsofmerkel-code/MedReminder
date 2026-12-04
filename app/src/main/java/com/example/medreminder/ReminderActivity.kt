@@ -9,6 +9,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.Ringtone
 import android.media.RingtoneManager
 import android.os.Build
 import android.os.Bundle
@@ -36,7 +37,7 @@ import java.util.Calendar
 class ReminderActivity : ComponentActivity() {
     private var reminderIds = mutableListOf<Long>()
     private var medicationsText = ""
-    private var player: MediaPlayer? = null
+    private var ringtone: Ringtone? = null
     private var vibrator: Vibrator? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -135,42 +136,39 @@ class ReminderActivity : ComponentActivity() {
     }
 
     private fun startAlarmSoundAndVibration() {
-        // Поднимаем громкость будильника на максимум
-        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-        audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxVolume, 0)
+        // Звук через Ringtone (надёжнее чем MediaPlayer)
+        try {
+            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
 
-        // Звук через MediaPlayer
-        val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-
-        if (alarmUri != null) {
-            try {
-                player = MediaPlayer().apply {
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ALARM)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                    )
-                    setDataSource(this@ReminderActivity, alarmUri)
-                    isLooping = true
-                    setVolume(1.0f, 1.0f)
-                    prepare()
-                    start()
+            if (alarmUri != null) {
+                ringtone = RingtoneManager.getRingtone(this, alarmUri)?.apply {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        )
+                    }
+                    volume = 1.0f
+                    play()
                 }
-            } catch (e: Exception) {
-                try {
-                    player?.release()
-                    player = MediaPlayer.create(this, alarmUri)?.apply {
+            }
+        } catch (e: Exception) {
+            // Fallback на MediaPlayer
+            try {
+                val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                if (alarmUri != null) {
+                    val player = MediaPlayer.create(this, alarmUri)?.apply {
                         setAudioStreamType(AudioManager.STREAM_ALARM)
                         setVolume(1.0f, 1.0f)
                         isLooping = true
                         start()
                     }
-                } catch (_: Exception) {}
-            }
+                }
+            } catch (_: Exception) {}
         }
 
         // Вибрация
@@ -191,8 +189,8 @@ class ReminderActivity : ComponentActivity() {
     }
 
     private fun stopAlarm() {
-        try { player?.stop(); player?.release() } catch (_: Exception) {}
-        player = null
+        try { ringtone?.stop() } catch (_: Exception) {}
+        ringtone = null
         try { vibrator?.cancel() } catch (_: Exception) {}
         vibrator = null
     }
