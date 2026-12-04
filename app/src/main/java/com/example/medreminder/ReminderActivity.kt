@@ -32,11 +32,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Calendar
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 
 class ReminderActivity : ComponentActivity() {
     private var reminderIds = mutableListOf<Long>()
-    private var medicationsText = ""
+    private var medicationsText by mutableStateOf("")
     private var player: MediaPlayer? = null
     private var vibrator: Vibrator? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -69,8 +72,7 @@ class ReminderActivity : ComponentActivity() {
         )
         wakeLock?.acquire(10 * 60 * 1000L)
 
-        reminderIds = intent.getLongArrayExtra("reminder_ids")?.toMutableList() ?: mutableListOf()
-        medicationsText = intent.getStringExtra("medications") ?: "Лекарство"
+        readIntent(intent)
 
         startAlarmSoundAndVibration()
 
@@ -124,17 +126,30 @@ class ReminderActivity : ComponentActivity() {
         }
     }
 
-    private fun acceptAndClose() {
-        val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val repeatIntent = Intent(this, ReminderReceiver::class.java)
-        val repeatPending = PendingIntent.getBroadcast(
-            this, ReminderReceiver.REPEAT_REQUEST_CODE, repeatIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        am.cancel(repeatPending)
-        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(999)
+    private fun readIntent(i: Intent) {
+        reminderIds = i.getLongArrayExtra("reminder_ids")?.toMutableList() ?: mutableListOf()
+        medicationsText = i.getStringExtra("medications") ?: "Лекарство"
+    }
 
+    /** Пока экран открыт, сработало ещё одно напоминание: обновляем общий текст. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        readIntent(intent)
+        stopAlarm()
+        startAlarmSoundAndVibration()
+    }
+
+    private fun acceptAndClose() {
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(ReminderReceiver.NOTIFICATION_ID)
         val ids = reminderIds.toList()
+        PendingDoses.remove(this, ids)
+        if (PendingDoses.ids(this).isEmpty()) {
+            AlarmScheduler.cancelRepeat(this)
+        } else {
+            // Пока шёл экран, сработало что-то ещё: продолжаем напоминать о нём
+            AlarmScheduler.scheduleRepeat(this, ReminderReceiver.REPEAT_DELAY_MS)
+        }
         if (ids.isNotEmpty()) {
             val appContext = applicationContext
             val now = System.currentTimeMillis()

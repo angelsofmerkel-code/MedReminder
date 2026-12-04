@@ -11,5 +11,7 @@ data class Reminder(
     val hour: Int,
     val minute: Int,
     val targetDate: Long = 0,
-    val lastTakenTimestamp: Long = 0
+    val lastTakenTimestamp: Long = 0,
+    /** Когда напоминание создано (или у него изменилось время). 0 — неизвестно (старые записи). */
+    val createdAt: Long = 0
 )

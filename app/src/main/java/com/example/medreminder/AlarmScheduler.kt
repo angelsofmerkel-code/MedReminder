@@ -72,21 +72,30 @@ object AlarmScheduler {
         am.cancel(pending)
     }
 
-    fun scheduleRepeat(context: Context, ids: LongArray, medsText: String, delayMs: Long) {
-        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    private fun repeatPending(context: Context): PendingIntent {
         val intent = Intent(context, ReminderReceiver::class.java).apply {
-            putExtra("reminder_ids", ids)
-            putExtra("medications", medsText)
+            putExtra("repeat", true)
         }
-        val pending = PendingIntent.getBroadcast(
+        return PendingIntent.getBroadcast(
             context, ReminderReceiver.REPEAT_REQUEST_CODE, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+    }
+
+    /** Повторное напоминание через delayMs; показывает всё, что ещё не подтверждено. */
+    fun scheduleRepeat(context: Context, delayMs: Long) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val pending = repeatPending(context)
         val at = System.currentTimeMillis() + delayMs
         try {
             am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
         } catch (_: SecurityException) {
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
         }
+    }
+
+    fun cancelRepeat(context: Context) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        am.cancel(repeatPending(context))
     }
 }

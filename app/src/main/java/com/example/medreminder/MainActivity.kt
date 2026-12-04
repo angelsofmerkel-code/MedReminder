@@ -195,6 +195,16 @@ fun MainScreen(repository: MedicationRepository) {
     }
     LaunchedEffect(query) { results = if (query.length > 1) repository.search(query) else emptyList() }
 
+    // Обновляем список и статусы при возврате на экран (после «Принял») и раз в полминуты,
+    // чтобы карточка сама стала «не принято», когда время приёма пройдёт
+    LaunchedEffect(permTick) { refresh() }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(30_000L)
+            permTick++
+        }
+    }
+
     if (showPermissionDialog) {
         AlertDialog(
             onDismissRequest = { showPermissionDialog = false },
@@ -308,18 +318,16 @@ fun MainScreen(repository: MedicationRepository) {
                 item { Text("Активные напоминания:", color = Color.LightGray,
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 4.dp)) }
                 items(savedReminders) { rem ->
-                    val today = Calendar.getInstance().apply {
-                        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
-                        set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-                    }.timeInMillis
-                    val oneTimePast = rem.targetDate > 0L &&
-                            AlarmScheduler.oneTimeTriggerMillis(rem) <= System.currentTimeMillis()
-                    val takenToday = oneTimePast || rem.lastTakenTimestamp >= today
+                    val status = ReminderStatus.of(rem)
 
                     Card(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { editingReminder = rem },
                         colors = CardDefaults.cardColors(
-                            containerColor = if (takenToday) Color(0xFF2E7D32) else Color(0xFF4CAF50)
+                            containerColor = when (status) {
+                                DoseStatus.TAKEN -> Color(0xFF2E7D32)
+                                DoseStatus.MISSED -> Color(0xFFE65100)
+                                DoseStatus.UPCOMING -> Color(0xFF4CAF50)
+                            }
                         )
                     ) {
                         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -330,10 +338,17 @@ fun MainScreen(repository: MedicationRepository) {
                                     SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(rem.targetDate) + " " else ""
                                 Text("Время: ${dateStr}%02d:%02d".format(rem.hour, rem.minute),
                                     color = Color.White, style = MaterialTheme.typography.bodySmall)
-                                if (takenToday) {
-                                    Text(if (oneTimePast) "✅ Принято" else "✅ Сегодня принято", color = Color(0xFFC8E6C9),
-                                        style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(top = 4.dp))
+                                val oneTime = rem.targetDate > 0L
+                                when (status) {
+                                    DoseStatus.TAKEN -> Text(
+                                        if (oneTime) "✅ Принято" else "✅ Сегодня принято",
+                                        color = Color(0xFFC8E6C9), style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+                                    DoseStatus.MISSED -> Text(
+                                        if (oneTime) "⚠️ Пропущено" else "⚠️ Сегодня не принято",
+                                        color = Color(0xFFFFE0B2), style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+                                    DoseStatus.UPCOMING -> {}
                                 }
                             }
                             IconButton(onClick = { reminderToDelete = rem }) {
@@ -363,12 +378,18 @@ fun MainScreen(repository: MedicationRepository) {
             onSave = { name, dosage, hour, minute, targetDate ->
                 scope.launch {
                     val finalRem = if (existingId == 0L) {
-                        val rem = Reminder(0L, name, dosage, hour, minute, targetDate)
+                        val rem = Reminder(0L, name, dosage, hour, minute, targetDate,
+                            createdAt = System.currentTimeMillis())
                         rem.copy(id = reminderDao.insert(rem))
                     } else {
                         val old = reminderDao.getById(existingId)
+                        // Если поменялось время или дата, считаем напоминание «новым»,
+                        // чтобы сегодняшнее время, уже прошедшее, не считалось пропуском
+                        val timeChanged = old == null || old.hour != hour ||
+                                old.minute != minute || old.targetDate != targetDate
                         val rem = Reminder(existingId, name, dosage, hour, minute, targetDate,
-                            old?.lastTakenTimestamp ?: 0L)
+                            lastTakenTimestamp = old?.lastTakenTimestamp ?: 0L,
+                            createdAt = if (timeChanged) System.currentTimeMillis() else old!!.createdAt)
                         reminderDao.update(rem)
                         rem
                     }
