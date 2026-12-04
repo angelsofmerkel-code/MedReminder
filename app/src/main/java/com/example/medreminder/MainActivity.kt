@@ -55,16 +55,13 @@ class MainActivity : ComponentActivity() {
 
     private val permissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { _ ->
-        // После ответа пользователя — перепроверим
-    }
+    ) { _ -> checkAndRequestRemainingPermissions() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         NotificationHelper.createChannel(this)
         repository = MedicationRepository(applicationContext)
-
         HolidayScheduler.scheduleNextGreeting(this)
 
         setContent {
@@ -87,33 +84,28 @@ class MainActivity : ComponentActivity() {
         if (!permissionsRequested) {
             permissionsRequested = true
             requestAllPermissions()
+        } else {
+            checkAndRequestRemainingPermissions()
         }
     }
 
     private fun requestAllPermissions() {
-        val permissionsToRequest = mutableListOf<String>()
-
-        // 1. POST_NOTIFICATIONS (Android 13+)
-        if (Build.VERSION.SDK_INT >= 33) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED
-            ) {
-                permissionsToRequest.add(Manifest.permission.POST_NOTIFICATIONS)
-            }
+        val toRequest = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            toRequest.add(Manifest.permission.POST_NOTIFICATIONS)
         }
-
-        // 2. SCHEDULE_EXACT_ALARM (Android 12+) — ведём в настройки
         if (Build.VERSION.SDK_INT >= 31) {
-            val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            if (!alarmManager.canScheduleExactAlarms()) {
+            val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            if (!am.canScheduleExactAlarms()) {
                 startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
                     data = Uri.parse("package:$packageName")
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 })
             }
         }
-
-        // 3. USE_FULL_SCREEN_INTENT (Android 14+) — ведём в настройки
         if (Build.VERSION.SDK_INT >= 34) {
             val nm = getSystemService(NotificationManager::class.java)
             if (!nm.canUseFullScreenIntent()) {
@@ -123,9 +115,27 @@ class MainActivity : ComponentActivity() {
                 })
             }
         }
+        if (toRequest.isNotEmpty()) permissionsLauncher.launch(toRequest.toTypedArray())
+    }
 
-        if (permissionsToRequest.isNotEmpty()) {
-            permissionsLauncher.launch(permissionsToRequest.toTypedArray())
+    private fun checkAndRequestRemainingPermissions() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            if (!am.canScheduleExactAlarms()) {
+                startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                    data = Uri.parse("package:$packageName")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 34) {
+            val nm = getSystemService(NotificationManager::class.java)
+            if (!nm.canUseFullScreenIntent()) {
+                startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+            }
         }
     }
 }
@@ -152,16 +162,12 @@ fun MainScreen(repository: MedicationRepository) {
     var showPermissionDialog by remember { mutableStateOf(false) }
     val holiday = remember { HolidayManager.currentHoliday() }
 
-    // Проверяем статус разрешений
     val notificationsGranted = Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-
     val exactAlarmsGranted = Build.VERSION.SDK_INT < 31 ||
             (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms()
-
     val fullScreenGranted = Build.VERSION.SDK_INT < 34 ||
             (context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() ?: true)
-
     val allGranted = notificationsGranted && exactAlarmsGranted && fullScreenGranted
 
     suspend fun refresh() {
@@ -172,55 +178,42 @@ fun MainScreen(repository: MedicationRepository) {
 
     LaunchedEffect(Unit) {
         if (repository.getCount() == 0) repository.loadDataFromLocalFile()
-        if (repository.needsRefresh()) {
-            isUpdating = true
-            repository.updateDataFromNetwork()
-            isUpdating = false
-        }
+        if (repository.needsRefresh()) { isUpdating = true; repository.updateDataFromNetwork(); isUpdating = false }
         refresh()
         isLoading = false
     }
+    LaunchedEffect(query) { results = if (query.length > 1) repository.search(query) else emptyList() }
 
-    LaunchedEffect(query) {
-        results = if (query.length > 1) repository.search(query) else emptyList()
-    }
-
-    // Диалог если разрешения не дали
     if (showPermissionDialog) {
         AlertDialog(
             onDismissRequest = { showPermissionDialog = false },
-            title = { Text("Нужны разрешения для работы приложения") },
+            title = { Text("Нужны разрешения") },
             text = {
                 Column {
                     if (!notificationsGranted) Text("• Уведомления — выключены")
                     if (!exactAlarmsGranted) Text("• Точные будильники — выключены")
                     if (!fullScreenGranted) Text("• Полноэкранные уведомления — выключены")
                     Spacer(Modifier.height(8.dp))
-                    Text("Без этих разрешений напоминания не будут срабатывать.")
+                    Text("Без этого напоминания не сработают.")
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
                     showPermissionDialog = false
-                    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.fromParts("package", context.packageName, null)
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
                     context.startActivity(intent)
                 }) { Text("Открыть настройки") }
             },
-            dismissButton = {
-                TextButton(onClick = { showPermissionDialog = false }) { Text("Позже") }
-            }
+            dismissButton = { TextButton(onClick = { showPermissionDialog = false }) { Text("Позже") } }
         )
     }
 
-    Column(
-        modifier = Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)) {
         Text("Мои напоминания", style = MaterialTheme.typography.headlineSmall, color = Color.White)
 
-        // Индикатор разрешений
         Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -263,13 +256,10 @@ fun MainScreen(repository: MedicationRepository) {
         }
 
         Spacer(Modifier.height(4.dp))
-
         OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
+            value = query, onValueChange = { query = it },
             label = { Text("Найти лекарство") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
+            modifier = Modifier.fillMaxWidth(), singleLine = true,
             colors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = Color.White, unfocusedTextColor = Color.White,
                 focusedBorderColor = Color.White, unfocusedBorderColor = Color.Gray,
@@ -277,35 +267,23 @@ fun MainScreen(repository: MedicationRepository) {
             )
         )
         Spacer(Modifier.height(8.dp))
-
         if (isLoading) CircularProgressIndicator(color = Color.White)
 
         LazyColumn(modifier = Modifier.weight(1f)) {
             if (results.isNotEmpty()) {
-                item {
-                    Text("Результаты поиска:", color = Color.LightGray,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(vertical = 4.dp))
-                }
+                item { Text("Результаты поиска:", color = Color.LightGray,
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 4.dp)) }
                 items(results) { med ->
                     Card(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                            .clickable { infoMedication = med },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { infoMedication = med },
                         colors = CardDefaults.cardColors(containerColor = Color(0xCC1A2340))
                     ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(med.tradeName, style = MaterialTheme.typography.titleMedium, color = Color.White)
                                 if (!med.indications.isNullOrBlank()) {
-                                    Text(
-                                        med.indications.take(100) + if (med.indications.length > 100) "..." else "",
-                                        color = Color(0xFF90CAF9),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 2
-                                    )
+                                    Text(med.indications.take(100) + if (med.indications.length > 100) "..." else "",
+                                        color = Color(0xFF90CAF9), style = MaterialTheme.typography.bodySmall, maxLines = 2)
                                 }
                             }
                             Icon(Icons.Default.Info, contentDescription = "Инфо", tint = Color.White)
@@ -316,29 +294,34 @@ fun MainScreen(repository: MedicationRepository) {
             }
 
             if (savedReminders.isNotEmpty()) {
-                item {
-                    Text("Активные напоминания:", color = Color.LightGray,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(vertical = 4.dp))
-                }
+                item { Text("Активные напоминания:", color = Color.LightGray,
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 4.dp)) }
                 items(savedReminders) { rem ->
+                    val today = Calendar.getInstance().apply {
+                        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+                        set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+                    }.timeInMillis
+                    val takenToday = rem.lastTakenTimestamp >= today
+
                     Card(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                            .clickable { editingReminder = rem },
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFF4CAF50))
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { editingReminder = rem },
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (takenToday) Color(0xFF2E7D32) else Color(0xFF4CAF50)
+                        )
                     ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(rem.medicationName, style = MaterialTheme.typography.titleMedium, color = Color.White)
                                 Text("Дозировка: ${rem.dosage}", color = Color.White, style = MaterialTheme.typography.bodySmall)
-                                val dateStr = if (rem.targetDate > 0) {
-                                    SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(rem.targetDate) + " "
-                                } else ""
+                                val dateStr = if (rem.targetDate > 0)
+                                    SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(rem.targetDate) + " " else ""
                                 Text("Время: ${dateStr}%02d:%02d".format(rem.hour, rem.minute),
                                     color = Color.White, style = MaterialTheme.typography.bodySmall)
+                                if (takenToday) {
+                                    Text("✅ Сегодня принято", color = Color(0xFFC8E6C9),
+                                        style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(top = 4.dp))
+                                }
                             }
                             IconButton(onClick = { reminderToDelete = rem }) {
                                 Icon(Icons.Default.Close, contentDescription = "Удалить", tint = Color.White)
@@ -360,41 +343,35 @@ fun MainScreen(repository: MedicationRepository) {
         val existingId = editingReminder?.id ?: 0L
 
         EditReminderDialog(
-            initialName = initialName,
-            initialDosage = initialDosage,
-            initialHour = initialHour,
-            initialMinute = initialMinute,
+            initialName = initialName, initialDosage = initialDosage,
+            initialHour = initialHour, initialMinute = initialMinute,
             initialTargetDate = initialTargetDate,
             onDismiss = { pendingMedication = null; editingReminder = null },
             onSave = { name, dosage, hour, minute, targetDate ->
                 scope.launch {
-                    val rem = Reminder(id = existingId, medicationName = name, dosage = dosage, hour = hour, minute = minute, targetDate = targetDate)
+                    val rem = Reminder(existingId, name, dosage, hour, minute, targetDate)
                     val savedId = reminderDao.insert(rem)
                     val finalRem = if (existingId == 0L) rem.copy(id = savedId) else rem
                     AlarmScheduler.schedule(context, finalRem)
                     saveDosageToHistory(context, dosage)
                     refresh()
                 }
-                pendingMedication = null
-                editingReminder = null
-                query = ""
+                pendingMedication = null; editingReminder = null; query = ""
             }
         )
     }
 
     infoMedication?.let { med ->
-        MedicationInfoDialog(
-            medication = med,
+        MedicationInfoDialog(med,
             onDismiss = { infoMedication = null },
-            onAddReminder = { pendingMedication = med; infoMedication = null }
-        )
+            onAddReminder = { pendingMedication = med; infoMedication = null })
     }
 
     reminderToDelete?.let { rem ->
         AlertDialog(
             onDismissRequest = { reminderToDelete = null },
             title = { Text("Удалить напоминание?") },
-            text = { Text("«${rem.medicationName}» будет удалено.\nЭто действие нельзя отменить.") },
+            text = { Text("«${rem.medicationName}» будет удалено.") },
             confirmButton = {
                 TextButton(onClick = {
                     scope.launch {
@@ -421,9 +398,9 @@ fun MedicationInfoDialog(medication: Medication, onDismiss: () -> Unit, onAddRem
                     Text("Показания:", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.Black)
                     Text(medication.indications, modifier = Modifier.padding(bottom = 10.dp), color = Color.Black)
                 } else {
-                    Text("Информация о показаниях отсутствует в базе.", color = Color.Gray, fontSize = 13.sp)
+                    Text("Информация отсутствует.", color = Color.Gray, fontSize = 13.sp)
                 }
-                Text("⚠️ Это справочная информация, а не назначение. Все решения — только с врачом.",
+                Text("⚠️ Справочная информация, не назначение.",
                     color = Color(0xFFFFA726), fontSize = 11.sp, textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             }
@@ -436,62 +413,41 @@ fun MedicationInfoDialog(medication: Medication, onDismiss: () -> Unit, onAddRem
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditReminderDialog(
-    initialName: String,
-    initialDosage: String,
-    initialHour: Int,
-    initialMinute: Int,
-    initialTargetDate: Long,
-    onDismiss: () -> Unit,
-    onSave: (name: String, dosage: String, hour: Int, minute: Int, targetDate: Long) -> Unit
+    initialName: String, initialDosage: String, initialHour: Int, initialMinute: Int,
+    initialTargetDate: Long, onDismiss: () -> Unit,
+    onSave: (String, String, Int, Int, Long) -> Unit
 ) {
     val context = LocalContext.current
     var dosage by remember { mutableStateOf(initialDosage) }
     var hourText by remember { mutableStateOf(initialHour.toString()) }
     var minuteText by remember { mutableStateOf(String.format("%02d", initialMinute)) }
-
     var isEveryDayState by remember { mutableStateOf(initialTargetDate == 0L) }
     var selectedDate by remember {
-        mutableStateOf(
-            if (initialTargetDate > 0) initialTargetDate
-            else {
-                val cal = Calendar.getInstance()
-                cal.set(Calendar.HOUR_OF_DAY, initialHour)
-                cal.set(Calendar.MINUTE, initialMinute)
-                cal.set(Calendar.SECOND, 0)
-                cal.set(Calendar.MILLISECOND, 0)
-                cal.timeInMillis
-            }
-        )
+        mutableStateOf(if (initialTargetDate > 0) initialTargetDate else {
+            val cal = Calendar.getInstance()
+            cal.set(Calendar.HOUR_OF_DAY, initialHour); cal.set(Calendar.MINUTE, initialMinute)
+            cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0)
+            cal.timeInMillis
+        })
     }
     var showDatePicker by remember { mutableStateOf(false) }
-
     val dosageHistory = remember { getDosageHistory(context) }
     var expanded by remember { mutableStateOf(false) }
     val dateFormat = remember { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()) }
 
     if (showDatePicker) {
         val cal = Calendar.getInstance().apply { timeInMillis = selectedDate }
-        DatePickerDialog(
-            context,
-            { _, year, month, dayOfMonth ->
-                val h = hourText.toIntOrNull()?.coerceIn(0, 23) ?: 0
-                val m = minuteText.toIntOrNull()?.coerceIn(0, 59) ?: 0
-                val newCal = Calendar.getInstance().apply {
-                    set(Calendar.YEAR, year)
-                    set(Calendar.MONTH, month)
-                    set(Calendar.DAY_OF_MONTH, dayOfMonth)
-                    set(Calendar.HOUR_OF_DAY, h)
-                    set(Calendar.MINUTE, m)
-                    set(Calendar.SECOND, 0)
-                    set(Calendar.MILLISECOND, 0)
-                }
-                selectedDate = newCal.timeInMillis
-                showDatePicker = false
-            },
-            cal.get(Calendar.YEAR),
-            cal.get(Calendar.MONTH),
-            cal.get(Calendar.DAY_OF_MONTH)
-        ).show()
+        DatePickerDialog(context, { _, year, month, dayOfMonth ->
+            val h = hourText.toIntOrNull()?.coerceIn(0, 23) ?: 0
+            val m = minuteText.toIntOrNull()?.coerceIn(0, 59) ?: 0
+            val newCal = Calendar.getInstance().apply {
+                set(Calendar.YEAR, year); set(Calendar.MONTH, month); set(Calendar.DAY_OF_MONTH, dayOfMonth)
+                set(Calendar.HOUR_OF_DAY, h); set(Calendar.MINUTE, m)
+                set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            }
+            selectedDate = newCal.timeInMillis
+            showDatePicker = false
+        }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show()
     }
 
     AlertDialog(
@@ -499,13 +455,9 @@ fun EditReminderDialog(
         title = { Text(initialName, color = Color.Black, fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                ExposedDropdownMenuBox(
-                    expanded = expanded,
-                    onExpandedChange = { expanded = it }
-                ) {
+                ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
                     OutlinedTextField(
-                        value = dosage,
-                        onValueChange = { dosage = it },
+                        value = dosage, onValueChange = { dosage = it },
                         label = { Text("Дозировка") },
                         modifier = Modifier.fillMaxWidth().menuAnchor(),
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
@@ -515,36 +467,22 @@ fun EditReminderDialog(
                             focusedLabelColor = Color.Gray, unfocusedLabelColor = Color.Gray
                         )
                     )
-                    ExposedDropdownMenu(
-                        expanded = expanded,
-                        onDismissRequest = { expanded = false }
-                    ) {
+                    ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                         dosageHistory.forEach { item ->
-                            DropdownMenuItem(
-                                text = { Text(item, color = Color.Black) },
-                                onClick = { dosage = item; expanded = false }
-                            )
+                            DropdownMenuItem(text = { Text(item, color = Color.Black) },
+                                onClick = { dosage = item; expanded = false })
                         }
                     }
                 }
-
                 Spacer(Modifier.height(12.dp))
-
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text("Каждый день", color = Color.Black, modifier = Modifier.weight(1f))
-                    Switch(
-                        checked = isEveryDayState,
-                        onCheckedChange = { isEveryDayState = it }
-                    )
+                    Switch(checked = isEveryDayState, onCheckedChange = { isEveryDayState = it })
                 }
-
                 Spacer(Modifier.height(8.dp))
-
                 if (!isEveryDayState) {
                     OutlinedTextField(
-                        value = dateFormat.format(selectedDate),
-                        onValueChange = { },
-                        readOnly = true,
+                        value = dateFormat.format(selectedDate), onValueChange = { }, readOnly = true,
                         label = { Text("Дата и время приёма") },
                         modifier = Modifier.fillMaxWidth().clickable { showDatePicker = true },
                         colors = OutlinedTextFieldDefaults.colors(
@@ -555,37 +493,30 @@ fun EditReminderDialog(
                     )
                     Spacer(Modifier.height(8.dp))
                 }
-
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = hourText,
                         onValueChange = {
-                            val filtered = it.filter { c -> c.isDigit() }.take(2)
-                            hourText = filtered
-                            val h = filtered.toIntOrNull()
-                            if (h != null && h > 23) hourText = "23"
+                            val f = it.filter { c -> c.isDigit() }.take(2)
+                            hourText = f
+                            val h = f.toIntOrNull(); if (h != null && h > 23) hourText = "23"
                         },
-                        label = { Text("Часы (0-23)") },
-                        modifier = Modifier.weight(1f),
+                        label = { Text("Часы (0-23)") }, modifier = Modifier.weight(1f),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Color.Black, unfocusedTextColor = Color.Black,
                             focusedLabelColor = Color.Gray, unfocusedLabelColor = Color.Gray
                         )
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Text(":", color = Color.Black, fontSize = 20.sp)
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(8.dp)); Text(":", color = Color.Black, fontSize = 20.sp); Spacer(Modifier.width(8.dp))
                     OutlinedTextField(
                         value = minuteText,
                         onValueChange = {
-                            val filtered = it.filter { c -> c.isDigit() }.take(2)
-                            minuteText = filtered
-                            val m = filtered.toIntOrNull()
-                            if (m != null && m > 59) minuteText = "59"
+                            val f = it.filter { c -> c.isDigit() }.take(2)
+                            minuteText = f
+                            val m = f.toIntOrNull(); if (m != null && m > 59) minuteText = "59"
                         },
-                        label = { Text("Минуты (0-59)") },
-                        modifier = Modifier.weight(1f),
+                        label = { Text("Минуты (0-59)") }, modifier = Modifier.weight(1f),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Color.Black, unfocusedTextColor = Color.Black,
@@ -599,8 +530,7 @@ fun EditReminderDialog(
             TextButton(onClick = {
                 val h = hourText.toIntOrNull()?.coerceIn(0, 23) ?: 12
                 val m = minuteText.toIntOrNull()?.coerceIn(0, 59) ?: 0
-                val targetDate = if (isEveryDayState) 0L else selectedDate
-                onSave(initialName, dosage, h, m, targetDate)
+                onSave(initialName, dosage, h, m, if (isEveryDayState) 0L else selectedDate)
             }) { Text("Сохранить") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
@@ -616,7 +546,6 @@ private fun saveDosageToHistory(context: Context, dosage: String) {
     if (dosage.isBlank()) return
     val prefs = context.getSharedPreferences("dosage_history", Context.MODE_PRIVATE)
     val history = prefs.getStringSet("history", mutableSetOf())?.toMutableSet() ?: mutableSetOf()
-    history.remove(dosage)
-    history.add(dosage)
+    history.remove(dosage); history.add(dosage)
     prefs.edit().putStringSet("history", history).apply()
 }

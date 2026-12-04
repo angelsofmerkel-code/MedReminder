@@ -22,14 +22,12 @@ object AlarmScheduler {
         val calendar = Calendar.getInstance()
 
         if (reminder.targetDate > 0L) {
-            // Одноразовое на дату: берём timestamp даты и ДОБАВЛЯЕМ часы/минуты
             calendar.timeInMillis = reminder.targetDate
             calendar.set(Calendar.HOUR_OF_DAY, reminder.hour)
             calendar.set(Calendar.MINUTE, reminder.minute)
             calendar.set(Calendar.SECOND, 0)
             calendar.set(Calendar.MILLISECOND, 0)
         } else {
-            // Ежедневное
             calendar.set(Calendar.HOUR_OF_DAY, reminder.hour)
             calendar.set(Calendar.MINUTE, reminder.minute)
             calendar.set(Calendar.SECOND, 0)
@@ -39,7 +37,6 @@ object AlarmScheduler {
             }
         }
 
-        // Не ставим будильник в прошлом
         if (calendar.timeInMillis <= System.currentTimeMillis()) {
             return
         }

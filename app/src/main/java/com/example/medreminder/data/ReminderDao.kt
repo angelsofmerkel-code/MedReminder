@@ -3,13 +3,18 @@ package com.example.medreminder.data
 import androidx.room.Dao
 import androidx.room.Delete
 import androidx.room.Insert
-import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 
 @Dao
 interface ReminderDao {
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Query("SELECT * FROM reminders")
+    suspend fun getAll(): List<Reminder>
+
+    @Query("SELECT * FROM reminders WHERE id = :id")
+    suspend fun getById(id: Long): Reminder?
+
+    @Insert
     suspend fun insert(reminder: Reminder): Long
 
     @Update
@@ -17,7 +22,4 @@ interface ReminderDao {
 
     @Delete
     suspend fun delete(reminder: Reminder)
-
-    @Query("SELECT * FROM reminders ORDER BY hour, minute")
-    suspend fun getAll(): List<Reminder>
 }

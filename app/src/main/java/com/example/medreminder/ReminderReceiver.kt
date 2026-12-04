@@ -22,44 +22,25 @@ class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val ids = intent.getLongArrayExtra("reminder_ids")
         val text = intent.getStringExtra("medications")
-
-        // Повтор через 15 минут — показываем готовый текст
         if (ids != null && text != null) {
             showReminder(context, ids.toMutableList(), text, isRepeat = true)
             return
         }
 
-        // Первичное срабатывание — ищем напоминание
         val id = intent.getLongExtra("id", -1L)
         if (id < 0) return
 
         runBlocking {
             val db = AppDatabase.getDatabase(context)
             val all = db.reminderDao().getAll()
-
-            if (id > 0) {
-                // Если пришёл конкретный id — ищем только его (одноразовое напоминание)
-                val reminder = all.find { it.id == id }
-                if (reminder != null) {
-                    val text = "💊 ${reminder.medicationName}\n📋 ${reminder.dosage}"
-                    showReminder(context, mutableListOf(reminder.id), text, isRepeat = false)
-                    // Удаляем одноразовое после показа
+            val reminder = all.find { it.id == id }
+            if (reminder != null) {
+                val list = "💊 ${reminder.medicationName}\n📋 ${reminder.dosage}"
+                showReminder(context, mutableListOf(reminder.id), list, isRepeat = false)
+                if (reminder.targetDate > 0L) {
                     db.reminderDao().delete(reminder)
-                }
-            } else {
-                // Ежедневное срабатывание — ищем все с совпадающим временем
-                val cal = java.util.Calendar.getInstance()
-                val h = cal.get(java.util.Calendar.HOUR_OF_DAY)
-                val m = cal.get(java.util.Calendar.MINUTE)
-                val match = all.filter { it.targetDate == 0L && it.hour == h && kotlin.math.abs(it.minute - m) <= 1 }
-                if (match.isNotEmpty()) {
-                    val list = match.joinToString("\n\n") { "💊 ${it.medicationName}\n📋 ${it.dosage}" }
-                    val matchIds = match.map { it.id }.toLongArray().toMutableList()
-                    showReminder(context, matchIds, list, isRepeat = false)
-                    // Перепланируем ежедневные на завтра
-                    match.forEach { rem ->
-                        AlarmScheduler.schedule(context, rem)
-                    }
+                } else {
+                    AlarmScheduler.schedule(context, reminder)
                 }
             }
         }
@@ -79,6 +60,7 @@ class ReminderReceiver : BroadcastReceiver() {
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("⏰ Пора принять лекарства")
             .setContentText(text.take(80))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setFullScreenIntent(pi, true)
@@ -92,9 +74,6 @@ class ReminderReceiver : BroadcastReceiver() {
             (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(999, n)
         }
         try { context.startActivity(actIntent) } catch (_: Exception) {}
-        // Повтор через 15 минут только для первичного срабатывания
-        if (!isRepeat) {
-            AlarmScheduler.scheduleRepeat(context, ids.toLongArray(), text, 15 * 60 * 1000L)
-        }
+        if (!isRepeat) AlarmScheduler.scheduleRepeat(context, ids.toLongArray(), text, 15 * 60 * 1000L)
     }
 }
