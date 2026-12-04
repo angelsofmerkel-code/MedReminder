@@ -52,19 +52,11 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
     private lateinit var repository: MedicationRepository
 
-    // Лаунчер для запроса POST_NOTIFICATIONS
-    private val notificationPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (!granted) {
-                // Пользователь отказал — покажем диалог с переходом в настройки
-                showPermissionDialog = true
-            }
-        }
-
-    // Флаги для диалогов
-    private var showPermissionDialog by mutableStateOf(false)
-    private var showExactAlarmDialog by mutableStateOf(false)
-    private var showFullScreenDialog by mutableStateOf(false)
+    private val permissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        checkAndRequestRemainingPermissions()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -74,7 +66,6 @@ class MainActivity : ComponentActivity() {
 
         HolidayScheduler.scheduleNextGreeting(this)
 
-        // Запрашиваем все разрешения при первом запуске
         requestAllPermissions()
 
         setContent {
@@ -93,78 +84,65 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestAllPermissions() {
-        // 1. POST_NOTIFICATIONS (Android 13+) — запрашиваем через системный диалог
+        val permissionsToRequest = mutableListOf<String>()
+
         if (Build.VERSION.SDK_INT >= 33) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED
             ) {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                permissionsToRequest.add(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
 
-        // 2. SCHEDULE_EXACT_ALARM (Android 12+) — проверяем и ведём в настройки
         if (Build.VERSION.SDK_INT >= 31) {
             val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
             if (!alarmManager.canScheduleExactAlarms()) {
-                showExactAlarmDialog = true
+                startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                    data = Uri.parse("package:$packageName")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
             }
         }
 
-        // 3. USE_FULL_SCREEN_INTENT (Android 14+) — проверяем и ведём в настройки
         if (Build.VERSION.SDK_INT >= 34) {
             val nm = getSystemService(NotificationManager::class.java)
             if (!nm.canUseFullScreenIntent()) {
-                showFullScreenDialog = true
+                startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+            }
+        }
+
+        if (permissionsToRequest.isNotEmpty()) {
+            permissionsLauncher.launch(permissionsToRequest.toTypedArray())
+        }
+    }
+
+    private fun checkAndRequestRemainingPermissions() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            if (!alarmManager.canScheduleExactAlarms()) {
+                startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                    data = Uri.parse("package:$packageName")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 34) {
+            val nm = getSystemService(NotificationManager::class.java)
+            if (!nm.canUseFullScreenIntent()) {
+                startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
             }
         }
     }
 
     override fun onResume() {
         super.onResume()
-        // После возврата из настроек — перепроверяем
-        if (Build.VERSION.SDK_INT >= 31) {
-            val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            if (alarmManager.canScheduleExactAlarms()) {
-                showExactAlarmDialog = false
-            }
-        }
-        if (Build.VERSION.SDK_INT >= 34) {
-            val nm = getSystemService(NotificationManager::class.java)
-            if (nm.canUseFullScreenIntent()) {
-                showFullScreenDialog = false
-            }
-        }
-        if (Build.VERSION.SDK_INT >= 33) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                == PackageManager.PERMISSION_GRANTED
-            ) {
-                showPermissionDialog = false
-            }
-        }
-    }
-
-    private fun openNotificationSettings() {
-        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        startActivity(intent)
-    }
-
-    private fun openExactAlarmSettings() {
-        val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-            data = Uri.parse("package:$packageName")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        startActivity(intent)
-    }
-
-    private fun openFullScreenIntentSettings() {
-        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        startActivity(intent)
+        checkAndRequestRemainingPermissions()
     }
 }
 

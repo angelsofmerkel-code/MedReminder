@@ -43,7 +43,6 @@ class ReminderActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Поднимаем экран и снимаем блокировку
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -59,7 +58,6 @@ class ReminderActivity : ComponentActivity() {
             )
         }
 
-        // WakeLock чтобы телефон не уснул пока показываем
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(
             PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
@@ -125,7 +123,6 @@ class ReminderActivity : ComponentActivity() {
     }
 
     private fun acceptAndClose() {
-        // Отменяем 15-минутные повторы
         val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val repeatIntent = Intent(this, ReminderReceiver::class.java)
         val repeatPending = PendingIntent.getBroadcast(
@@ -133,26 +130,23 @@ class ReminderActivity : ComponentActivity() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         am.cancel(repeatPending)
-
-        // Убираем уведомление из трея
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.cancel(999)
-
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(999)
         finish()
     }
 
     private fun startAlarmSoundAndVibration() {
-        // --- ЗВУК через MediaPlayer (надёжно на всех устройствах) ---
-        try {
-            // Сначала поднимаем громкость будильника на максимум
-            val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-            audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxVolume, 0)
+        // Поднимаем громкость будильника на максимум
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+        audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxVolume, 0)
 
-            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        // Звук через MediaPlayer
+        val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
 
-            if (alarmUri != null) {
+        if (alarmUri != null) {
+            try {
                 player = MediaPlayer().apply {
                     setAudioAttributes(
                         AudioAttributes.Builder()
@@ -166,27 +160,20 @@ class ReminderActivity : ComponentActivity() {
                     prepare()
                     start()
                 }
-            }
-        } catch (e: Exception) {
-            // Fallback: пробуем создать через MediaPlayer.create
-            try {
-                player?.release()
-                val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                if (alarmUri != null) {
+            } catch (e: Exception) {
+                try {
+                    player?.release()
                     player = MediaPlayer.create(this, alarmUri)?.apply {
                         setAudioStreamType(AudioManager.STREAM_ALARM)
                         setVolume(1.0f, 1.0f)
                         isLooping = true
                         start()
                     }
-                }
-            } catch (_: Exception) {
-                // Если и это не сработало — звук не запустится, но вибрация останется
+                } catch (_: Exception) {}
             }
         }
 
-        // --- ВИБРАЦИЯ ---
+        // Вибрация
         vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
             (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
         else
