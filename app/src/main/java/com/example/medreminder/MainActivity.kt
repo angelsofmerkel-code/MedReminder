@@ -399,28 +399,42 @@ fun EditReminderDialog(
     var minuteText by remember { mutableStateOf(String.format("%02d", initialMinute)) }
 
     var isEveryDayState by remember { mutableStateOf(initialTargetDate == 0L) }
-    var selectedDate by remember { mutableStateOf(if (initialTargetDate > 0) initialTargetDate else System.currentTimeMillis()) }
+    // Если есть сохранённая дата — используем её, иначе — сегодня в указанное время
+    var selectedDate by remember {
+        mutableStateOf(
+            if (initialTargetDate > 0) initialTargetDate
+            else {
+                val cal = Calendar.getInstance()
+                cal.set(Calendar.HOUR_OF_DAY, initialHour)
+                cal.set(Calendar.MINUTE, initialMinute)
+                cal.set(Calendar.SECOND, 0)
+                cal.set(Calendar.MILLISECOND, 0)
+                cal.timeInMillis
+            }
+        )
+    }
     var showDatePicker by remember { mutableStateOf(false) }
-    var validationError by remember { mutableStateOf<String?>(null) }
 
     val dosageHistory = remember { getDosageHistory(context) }
     var expanded by remember { mutableStateOf(false) }
-    val dateFormat = remember { SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()) }
+    val dateFormat = remember { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()) }
 
     if (showDatePicker) {
         val cal = Calendar.getInstance().apply { timeInMillis = selectedDate }
         DatePickerDialog(
             context,
             { _, year, month, dayOfMonth ->
+                // Берём текущие часы/минуты из полей ввода и применяем к выбранной дате
+                val h = hourText.toIntOrNull()?.coerceIn(0, 23) ?: 0
+                val m = minuteText.toIntOrNull()?.coerceIn(0, 59) ?: 0
                 val newCal = Calendar.getInstance().apply {
                     set(Calendar.YEAR, year)
                     set(Calendar.MONTH, month)
                     set(Calendar.DAY_OF_MONTH, dayOfMonth)
-                    // Сохраняем выбранное время
-                    val h = hourText.toIntOrNull()?.coerceIn(0, 23) ?: 12
-                    val m = minuteText.toIntOrNull()?.coerceIn(0, 59) ?: 0
                     set(Calendar.HOUR_OF_DAY, h)
                     set(Calendar.MINUTE, m)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
                 }
                 selectedDate = newCal.timeInMillis
                 showDatePicker = false
@@ -482,7 +496,7 @@ fun EditReminderDialog(
                         value = dateFormat.format(selectedDate),
                         onValueChange = { },
                         readOnly = true,
-                        label = { Text("Дата приема") },
+                        label = { Text("Дата и время приёма") },
                         modifier = Modifier.fillMaxWidth().clickable { showDatePicker = true },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Color.Black, unfocusedTextColor = Color.Black,
@@ -497,14 +511,12 @@ fun EditReminderDialog(
                     OutlinedTextField(
                         value = hourText,
                         onValueChange = {
-                            // Разрешаем только цифры, максимум 2 символа
                             val filtered = it.filter { c -> c.isDigit() }.take(2)
                             hourText = filtered
-                            // Автоматическая коррекция: если > 23, обрезаем до 23
                             val h = filtered.toIntOrNull()
-                            if (h != null && h > 23) {
-                                hourText = "23"
-                            }
+                            if (h != null && h > 23) hourText = "23"
+                            // Обновляем selectedDate при изменении часов
+
                         },
                         label = { Text("Часы (0-23)") },
                         modifier = Modifier.weight(1f),
@@ -523,9 +535,9 @@ fun EditReminderDialog(
                             val filtered = it.filter { c -> c.isDigit() }.take(2)
                             minuteText = filtered
                             val m = filtered.toIntOrNull()
-                            if (m != null && m > 59) {
-                                minuteText = "59"
-                            }
+                            if (m != null && m > 59) minuteText = "59"
+
+
                         },
                         label = { Text("Минуты (0-59)") },
                         modifier = Modifier.weight(1f),
@@ -534,15 +546,6 @@ fun EditReminderDialog(
                             focusedTextColor = Color.Black, unfocusedTextColor = Color.Black,
                             focusedLabelColor = Color.Gray, unfocusedLabelColor = Color.Gray
                         )
-                    )
-                }
-
-                if (validationError != null) {
-                    Text(
-                        text = validationError ?: "",
-                        color = Color(0xFFFF5252),
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 8.dp)
                     )
                 }
             }
