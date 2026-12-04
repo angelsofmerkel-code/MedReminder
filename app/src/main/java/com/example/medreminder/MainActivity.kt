@@ -6,8 +6,10 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -48,8 +50,16 @@ import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private lateinit var repository: MedicationRepository
+
     private val notificationPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (!granted) {
+                // Если пользователь отказал — покажем диалог с переходом в настройки
+                showPermissionDeniedDialog = true
+            }
+        }
+
+    private var showPermissionDeniedDialog by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -59,18 +69,12 @@ class MainActivity : ComponentActivity() {
 
         HolidayScheduler.scheduleNextGreeting(this)
 
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-
-        if (Build.VERSION.SDK_INT >= 34) {
-            val nm = getSystemService(NotificationManager::class.java)
-            if (!nm.canUseFullScreenIntent()) {
-                val intent = Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
-                startActivity(intent)
+        // Запрашиваем POST_NOTIFICATIONS при первом запуске (Android 13+)
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
 
@@ -109,6 +113,7 @@ fun MainScreen(repository: MedicationRepository) {
     var isUpdating by remember { mutableStateOf(false) }
     var lastUpdate by remember { mutableStateOf<String?>(null) }
     var medCount by remember { mutableStateOf(0) }
+    var showPermissionDialog by remember { mutableStateOf(false) }
     val holiday = remember { HolidayManager.currentHoliday() }
 
     suspend fun refresh() {
@@ -132,10 +137,62 @@ fun MainScreen(repository: MedicationRepository) {
         results = if (query.length > 1) repository.search(query) else emptyList()
     }
 
+    // Диалог если разрешение не дали
+    if (showPermissionDialog) {
+        AlertDialog(
+            onDismissRequest = { showPermissionDialog = false },
+            title = { Text("Нужно разрешение на уведомления") },
+            text = { Text("Чтобы напоминания работали, включи разрешение «Уведомления» в настройках приложения.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showPermissionDialog = false
+                    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                }) { Text("Открыть настройки") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPermissionDialog = false }) { Text("Позже") }
+            }
+        )
+    }
+
     Column(
         modifier = Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)
     ) {
         Text("Мои напоминания", style = MaterialTheme.typography.headlineSmall, color = Color.White)
+
+        // Кнопка проверки разрешений (для отладки)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (Build.VERSION.SDK_INT >= 33) {
+                    val granted = ContextCompat.checkSelfPermission(
+                        context, Manifest.permission.POST_NOTIFICATIONS
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (granted) "✅ Уведомления разрешены" else "❌ Уведомления запрещены"
+                } else "✅ Разрешения ок (Android < 13)",
+                color = if (Build.VERSION.SDK_INT >= 33 &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED
+                ) Color(0xFFFF5252) else Color(0xFF69F0AE),
+                fontSize = 12.sp
+            )
+            if (Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                TextButton(
+                    onClick = { showPermissionDialog = true },
+                    colors = ButtonDefaults.textButtonColors(contentColor = Color.White)
+                ) { Text("Исправить", fontSize = 12.sp) }
+            }
+        }
 
         if (holiday != null) {
             Card(

@@ -26,30 +26,25 @@ object AlarmScheduler {
             set(Calendar.MILLISECOND, 0)
 
             if (reminder.targetDate > 0L) {
-                // Одноразовое на дату: ставим РОВНО на targetDate, НЕ переносим
                 timeInMillis = reminder.targetDate
             } else {
-                // Ежедневное: если время сегодня уже прошло — переносим на завтра
                 if (timeInMillis <= System.currentTimeMillis()) {
                     add(Calendar.DAY_OF_YEAR, 1)
                 }
             }
         }
 
-        // Если дата в прошлом — не ставим будильник (уведомим пользователя отдельно)
         if (calendar.timeInMillis <= System.currentTimeMillis()) {
             return
         }
 
         if (reminder.targetDate > 0L) {
-            // Одноразовый точный будильник
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, calendar.timeInMillis, pending)
             } else {
                 am.setExact(AlarmManager.RTC_WAKEUP, calendar.timeInMillis, pending)
             }
         } else {
-            // Ежедневный системный будильник (проходит Doze и battery optimization)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 am.setAlarmClock(AlarmManager.AlarmClockInfo(calendar.timeInMillis, pending), pending)
             } else {
