@@ -174,6 +174,8 @@ private fun DrawScope.scene(type: String, t: Float, base: Color) {
             drawCircle(Color(0xFF5C6BC0).copy(alpha = .5f), u * .09f, Offset(w * .80f, h * .20f))
             drawArc(Color(0xFFB39DDB).copy(alpha = .6f), 200f, 140f, false,
                 topLeft = Offset(w * .80f - u * .15f, h * .20f - u * .05f), size = Size(u * .30f, u * .10f), style = Stroke(u * .012f))
+            // Космонавт в оранжевом скафандре плавает и машет рукой: «Поехали!»
+            cosmonaut(Offset(w * .24f + sin(t * .5f) * u * .03f, h * .17f + sin(t * .8f) * u * .02f), u * .06f, t)
         }
     }
 }
@@ -239,7 +241,7 @@ private fun DrawScope.part(type: String, p: P, t: Float, base: Color) {
         "fools" -> smiley(Offset(sway(), (p.y + .12f * sin(t * p.sp * 1.6f + p.ph * TAU)) * h), u * .032f * p.s, t + p.ph * TAU, .95f)
         "health" -> medCross(Offset(sway(), rise(.6f)), u * .018f * p.s, Color(0xFF81C784), .8f)
         "cosmos" -> {
-            if (p.v == 0) rocket(Offset(p.x * w, rise(1.5f)), u * .045f * p.s, t, .95f)
+            if (p.v < 2) rocket(Offset(p.x * w, rise(1.3f)), u * .050f * p.s, t, .95f)
             else sparkle(Offset(p.x * w, p.y * h), u * .010f * p.s, .35f + .65f * abs(sin(t * 1.8f + p.ph * TAU)))
         }
         "earth" -> oakLeaf(Offset(sway(), fall(.6f)), u * .022f * p.s, rot, .7f)
@@ -266,10 +268,13 @@ private fun DrawScope.part(type: String, p: P, t: Float, base: Color) {
             if (p.v < 3) bee(Offset((p.x + .12f * sin(t * p.sp * 1.3f + p.ph * TAU)) * w, (p.y + .08f * cos(t * p.sp + p.ph * TAU)) * h), u * .026f * p.s, t * 18f, .95f)
             else honeyDrop(Offset(sway(), fall(.7f)), u * .018f * p.s, .9f)
         }
-        "apple", "teacher" -> {
+        "apple" -> {
             if (p.v < 3) apple(Offset(sway(), fall()), u * .026f * p.s, rot * .2f, .95f)
-            else if (type == "teacher") pencil(Offset(sway(), fall(.8f)), u * .035f * p.s, rot, .9f)
             else oakLeaf(Offset(sway(), fall()), u * .024f * p.s, rot, .8f)
+        }
+        "teacher" -> {
+            if (p.v < 3) book(Offset(sway(), fall(.55f)), u * .034f * p.s, sin(t + p.ph * TAU) * 10f, .95f)
+            else pencil(Offset(sway(), fall(.8f)), u * .035f * p.s, rot * .3f, .9f)
         }
         "nut" -> {
             if (p.v < 3) nut(Offset(sway(), fall()), u * .024f * p.s, rot, .95f)
@@ -859,6 +864,42 @@ private fun DrawScope.cloud(c: Offset, s: Float) {
     drawCircle(col, s * .72f, c)
     drawCircle(col, s * .52f, Offset(c.x + s * .55f, c.y + s * .05f))
     drawRoundRect(col, Offset(c.x - s, c.y), Size(s * 2f, s * .5f), CornerRadius(s * .25f))
+}
+
+private fun DrawScope.cosmonaut(c: Offset, s: Float, t: Float) {
+    val orange = Color(0xFFFF6D00); val dark = Color(0xFFE65100); val white = Color(0xFFF5F5F5)
+    fun pt(x: Float, y: Float) = Offset(c.x + x * s, c.y + y * s)
+    withRotation(degrees = sin(t * .45f) * 9f, pivot = c) {
+        drawCircle(Brush.radialGradient(listOf(Color(0xFFFFE0B2).copy(alpha = .25f), Color.Transparent), c, s * 3f), s * 3f, c)
+        // ноги и ботинки
+        drawLine(dark, pt(-.28f, .95f), pt(-.40f, 1.85f), s * .42f, StrokeCap.Round)
+        drawLine(dark, pt(.28f, .95f), pt(.42f, 1.80f), s * .42f, StrokeCap.Round)
+        drawRoundRect(Color(0xFF37474F), pt(-.62f, 1.78f), Size(s * .46f, s * .26f), CornerRadius(s * .12f))
+        drawRoundRect(Color(0xFF37474F), pt(.20f, 1.73f), Size(s * .46f, s * .26f), CornerRadius(s * .12f))
+        // левая рука вниз
+        drawLine(orange, pt(-.50f, -.15f), pt(-.88f, .75f), s * .36f, StrokeCap.Round)
+        drawCircle(white, s * .20f, pt(-.90f, .80f))
+        // торс и панель на груди
+        drawRoundRect(orange, pt(-.55f, -.50f), Size(s * 1.10f, s * 1.55f), CornerRadius(s * .32f))
+        drawRoundRect(white.copy(alpha = .9f), pt(-.28f, -.12f), Size(s * .56f, s * .36f), CornerRadius(s * .06f))
+        drawCircle(Color(0xFFE53935), s * .07f, pt(-.12f, .06f))
+        drawCircle(Color(0xFF43A047), s * .07f, pt(.12f, .06f))
+        // правая рука машет
+        val d = dir(-62f + 16f * sin(t * 4f))
+        val shoulder = pt(.50f, -.15f)
+        val hand = Offset(shoulder.x + d.x * s, shoulder.y + d.y * s)
+        drawLine(orange, shoulder, hand, s * .36f, StrokeCap.Round)
+        drawCircle(white, s * .20f, hand)
+        // шея, шлем, стекло и красная полоса со звездой
+        drawOval(Color(0xFFB0BEC5), pt(-.36f, -.62f), Size(s * .72f, s * .22f))
+        drawCircle(white, s * .66f, pt(0f, -1.18f))
+        drawCircle(Color(0xFFB0BEC5), s * .66f, pt(0f, -1.18f), style = Stroke(s * .05f))
+        drawOval(Brush.verticalGradient(listOf(Color(0xFF1A237E), Color(0xFF3949AB)), pt(0f, -1.45f).y, pt(0f, -.83f).y),
+            pt(-.44f, -1.45f), Size(s * .88f, s * .62f))
+        drawOval(Color.White.copy(alpha = .35f), pt(-.30f, -1.38f), Size(s * .30f, s * .14f))
+        drawRoundRect(Color(0xFFD32F2F), pt(-.42f, -.80f), Size(s * .84f, s * .20f), CornerRadius(s * .05f))
+        star5(pt(0f, -.70f), s * .08f, Color.White, 1f)
+    }
 }
 
 private fun DrawScope.rocket(c: Offset, s: Float, t: Float, a: Float) {
