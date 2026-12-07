@@ -27,6 +27,8 @@ object ReminderStatus {
         }
 
     fun of(r: Reminder, now: Long = System.currentTimeMillis()): DoseStatus {
+        // Ежедневное напоминание в день недели, который не выбран: сегодня приёма нет
+        if (r.targetDate == 0L && !Weekdays.isOn(r.daysMask, Calendar.getInstance())) return DoseStatus.UPCOMING
         val due = dueMillis(r)
         if (r.lastTakenTimestamp >= due) return DoseStatus.TAKEN
         if (due > now) return DoseStatus.UPCOMING

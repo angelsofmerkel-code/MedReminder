@@ -14,7 +14,10 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -286,6 +289,10 @@ fun MainScreen(repository: MedicationRepository) {
                                     SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(rem.targetDate) + " " else ""
                                 Text("Время: ${dateStr}%02d:%02d".format(rem.hour, rem.minute),
                                     color = Color.White, style = MaterialTheme.typography.bodySmall)
+                                if (rem.targetDate == 0L && rem.daysMask != Weekdays.ALL) {
+                                    Text("📅 ${Weekdays.label(rem.daysMask)}",
+                                        color = Color.White, style = MaterialTheme.typography.bodySmall)
+                                }
 
                                 val oneTime = rem.targetDate > 0L
                                 when (status) {
@@ -317,28 +324,31 @@ fun MainScreen(repository: MedicationRepository) {
         val initialHour = editingReminder?.hour ?: 12
         val initialMinute = editingReminder?.minute ?: 0
         val initialTargetDate = editingReminder?.targetDate ?: 0L
+        val initialDaysMask = editingReminder?.daysMask ?: Weekdays.ALL
         val existingId = editingReminder?.id ?: 0L
 
         EditReminderDialog(
             initialName = initialName, initialDosage = initialDosage,
             initialHour = initialHour, initialMinute = initialMinute,
-            initialTargetDate = initialTargetDate,
+            initialTargetDate = initialTargetDate, initialDaysMask = initialDaysMask,
             onDismiss = { pendingMedication = null; editingReminder = null },
-            onSave = { name, dosage, hour, minute, targetDate ->
+            onSave = { name, dosage, hour, minute, targetDate, daysMask ->
                 scope.launch {
                     val finalRem = if (existingId == 0L) {
                         val rem = Reminder(0L, name, dosage, hour, minute, targetDate,
-                            createdAt = System.currentTimeMillis())
+                            createdAt = System.currentTimeMillis(), daysMask = daysMask)
                         rem.copy(id = reminderDao.insert(rem))
                     } else {
                         val old = reminderDao.getById(existingId)
                         // Если поменялось время или дата, считаем напоминание «новым»,
                         // чтобы сегодняшнее время, уже прошедшее, не считалось пропуском
                         val timeChanged = old == null || old.hour != hour ||
-                                old.minute != minute || old.targetDate != targetDate
+                                old.minute != minute || old.targetDate != targetDate ||
+                                old.daysMask != daysMask
                         val rem = Reminder(existingId, name, dosage, hour, minute, targetDate,
                             lastTakenTimestamp = old?.lastTakenTimestamp ?: 0L,
-                            createdAt = if (timeChanged) System.currentTimeMillis() else old!!.createdAt)
+                            createdAt = if (timeChanged) System.currentTimeMillis() else old!!.createdAt,
+                            daysMask = daysMask)
                         reminderDao.update(rem)
                         rem
                     }
@@ -404,14 +414,15 @@ fun MedicationInfoDialog(medication: Medication, onDismiss: () -> Unit, onAddRem
 @Composable
 fun EditReminderDialog(
     initialName: String, initialDosage: String, initialHour: Int, initialMinute: Int,
-    initialTargetDate: Long, onDismiss: () -> Unit,
-    onSave: (String, String, Int, Int, Long) -> Unit
+    initialTargetDate: Long, initialDaysMask: Int = Weekdays.ALL, onDismiss: () -> Unit,
+    onSave: (String, String, Int, Int, Long, Int) -> Unit
 ) {
     val context = LocalContext.current
     var dosage by remember { mutableStateOf(initialDosage) }
     var hourText by remember { mutableStateOf(String.format("%02d", initialHour)) }
     var minuteText by remember { mutableStateOf(String.format("%02d", initialMinute)) }
     var isEveryDayState by remember { mutableStateOf(initialTargetDate == 0L) }
+    var daysMask by remember { mutableStateOf(if (initialDaysMask == 0) Weekdays.ALL else initialDaysMask) }
 
     // Храним ТОЛЬКО дату (полночь). Время берётся из полей «Часы» и «Минуты» ниже.
     var selectedDate by remember {
@@ -490,18 +501,58 @@ fun EditReminderDialog(
 
                 Spacer(Modifier.height(8.dp))
 
+                if (isEveryDayState) {
+                    Text("Дни недели", color = Color.Gray, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Weekdays.SHORT.forEachIndexed { i, name ->
+                            val on = (daysMask and (1 shl i)) != 0
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(if (on) Color(0xFF4CAF50) else Color(0xFFE0E0E0))
+                                    .clickable {
+                                        val next = daysMask xor (1 shl i)
+                                        // Хотя бы один день должен остаться выбранным
+                                        if (next != 0) daysMask = next
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(name, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                    color = if (on) Color.White else Color.Black)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(Weekdays.label(daysMask), color = Color.Gray, fontSize = 12.sp)
+                    Spacer(Modifier.height(8.dp))
+                }
+
                 if (!isEveryDayState) {
-                    OutlinedTextField(
-                        value = "${dateFormat.format(selectedDate)} %02d:%02d".format(previewHour, previewMinute),
-                        onValueChange = { }, readOnly = true,
-                        label = { Text("Дата приёма (время — ниже)") },
-                        modifier = Modifier.fillMaxWidth().clickable { showDatePicker = true },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.Black, unfocusedTextColor = Color.Black,
-                            focusedBorderColor = Color(0xFF4CAF50), unfocusedBorderColor = Color.Gray,
-                            focusedLabelColor = Color.Gray, unfocusedLabelColor = Color.Gray
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = "${dateFormat.format(selectedDate)} %02d:%02d".format(previewHour, previewMinute),
+                            onValueChange = { }, readOnly = true,
+                            label = { Text("Дата приёма (время — ниже)") },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.Black, unfocusedTextColor = Color.Black,
+                                focusedBorderColor = Color(0xFF4CAF50), unfocusedBorderColor = Color.Gray,
+                                focusedLabelColor = Color.Gray, unfocusedLabelColor = Color.Gray
+                            )
                         )
-                    )
+                        // Прозрачный слой поверх поля: само поле «съедает» нажатия,
+                        // поэтому раньше календарь открывался только по тонкой рамке
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clickable(
+                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                    indication = null
+                                ) { showDatePicker = true }
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                 }
 
@@ -542,7 +593,8 @@ fun EditReminderDialog(
             TextButton(onClick = {
                 val h = hourText.toIntOrNull()?.coerceIn(0, 23) ?: 12
                 val m = minuteText.toIntOrNull()?.coerceIn(0, 59) ?: 0
-                onSave(initialName, dosage, h, m, if (isEveryDayState) 0L else selectedDate)
+                onSave(initialName, dosage, h, m, if (isEveryDayState) 0L else selectedDate,
+                    if (isEveryDayState) daysMask else Weekdays.ALL)
             }) { Text("Сохранить") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }

@@ -34,6 +34,11 @@ object AlarmScheduler {
             if (calendar.timeInMillis <= System.currentTimeMillis()) {
                 calendar.add(Calendar.DAY_OF_YEAR, 1)
             }
+            // Только выбранные дни недели: идём вперёд до первого подходящего дня
+            var guard = 0
+            while (!Weekdays.isOn(reminder.daysMask, calendar) && guard++ < 8) {
+                calendar.add(Calendar.DAY_OF_YEAR, 1)
+            }
         }
 
         if (calendar.timeInMillis <= System.currentTimeMillis()) {

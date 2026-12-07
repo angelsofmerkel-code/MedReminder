@@ -13,5 +13,7 @@ data class Reminder(
     val targetDate: Long = 0,
     val lastTakenTimestamp: Long = 0,
     /** Когда напоминание создано (или у него изменилось время). 0 — неизвестно (старые записи). */
-    val createdAt: Long = 0
+    val createdAt: Long = 0,
+    /** Дни недели для ежедневного напоминания (бит 0 = пн ... бит 6 = вс). 127 = каждый день. */
+    val daysMask: Int = 127
 )
