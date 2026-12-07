@@ -26,7 +26,11 @@ object HolidayScheduler {
                 add(Calendar.DAY_OF_YEAR, 1)
             }
         }
-        am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target.timeInMillis, pending)
+        try {
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target.timeInMillis, pending)
+        } catch (_: SecurityException) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, target.timeInMillis, pending)
+        }
     }
 
     fun cancel(context: Context) {

@@ -36,6 +36,10 @@ class HolidayGreetingReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        // Сначала планируем следующее срабатывание, иначе в первый же день
+        // без праздника цепочка обрывалась бы навсегда
+        HolidayScheduler.scheduleNextGreeting(context)
+
         val holiday = HolidayManager.currentHoliday() ?: return
 
         createChannel(context)
@@ -70,7 +74,5 @@ class HolidayGreetingReceiver : BroadcastReceiver() {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.notify(NOTIFICATION_ID, notification)
         }
-
-        HolidayScheduler.scheduleNextGreeting(context)
     }
 }

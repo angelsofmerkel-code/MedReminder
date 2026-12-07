@@ -26,7 +26,7 @@ fun HolidayTestDialog(onDismiss: () -> Unit) {
     val currentYear = Calendar.getInstance().get(Calendar.YEAR)
     val allHolidays = remember { HolidayManager.getAllHolidaysForYear(currentYear) }
     val today = Calendar.getInstance()
-    val todayStr = "${today.get(Calendar.DAY_OF_MONTH)}.${String.format("%02d", today.get(Calendar.MONTH) + 1)}.$currentYear"
+    val todayStr = String.format("%02d.%02d.%d", today.get(Calendar.DAY_OF_MONTH), today.get(Calendar.MONTH) + 1, currentYear)
 
     var previewHoliday by remember { mutableStateOf<Holiday?>(null) }
 

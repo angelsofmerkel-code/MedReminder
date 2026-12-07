@@ -123,11 +123,13 @@ private fun DrawScope.scene(type: String, t: Float, base: Color) {
         "victory" -> georgiev(h * .30f, w, u, t, .55f)
         "honey" -> {
             val r = u * .075f
-            for (row in 0..9) for (col in 0..6) {
+            val cols = (w / (r * 1.74f)).toInt() + 1
+            val rows = (h / (r * 1.5f)).toInt() + 1
+            for (row in 0..rows) for (col in 0..cols) {
                 val cx = col * r * 1.74f + (if (row % 2 == 0) 0f else r * .87f)
                 val cy = row * r * 1.5f
                 val fill = ((sin(t * .7f + row * .5f + col * .3f) + 1f) / 2f)
-                hex(Offset(cx, cy), r, Color(0xFFFFB300), .10f + fill * .22f)
+                hex(Offset(cx, cy), r, Color(0xFFFFB300), .07f + fill * .16f)
             }
         }
         "halloween" -> {
@@ -156,6 +158,8 @@ private fun DrawScope.part(type: String, p: P, t: Float, base: Color) {
     fun rise(k: Float = 1f) = (1.1f - ((p.y + t * p.sp * .07f * k) % 1.2f)) * h
     fun sway() = (p.x + .05f * sin(t * p.sp + p.ph * TAU)) * w
     val rot = p.r + t * p.sp * 26f
+    // Короткая яркая вспышка: ~12% времени цикла, остальное время 0
+    fun flash(): Float { val k = (t * .45f + p.ph * 5f) % 1f; return if (k < .12f) 1f - k / .12f else 0f }
 
     when (type) {
         "newyear" -> {
@@ -171,24 +175,25 @@ private fun DrawScope.part(type: String, p: P, t: Float, base: Color) {
             else snowflake(Offset(sway(), fall(.7f)), u * .016f * p.s, rot, .6f)
         }
         "gromnitsa", "perun" -> {
-            if (p.v == 0) bolt(Offset(p.x * w, fall(2.2f)), u * .07f * p.s, .8f)
+            if (p.v == 0) { val f = flash(); if (f > 0f) bolt(Offset(p.x * w, p.y * h * .45f + h * .12f), u * .12f * p.s, f) }
             else if (type == "perun") oakLeaf(Offset(sway(), fall()), u * .026f * p.s, rot, .8f)
             else snowflake(Offset(sway(), fall()), u * .018f * p.s, rot, .7f)
         }
         "ilya" -> {
-            if (p.v == 0) bolt(Offset(p.x * w, h * .18f), u * .08f, .55f)
+            if (p.v == 0) { val f = flash(); if (f > 0f) bolt(Offset(p.x * w, h * .22f), u * .10f, f * .8f) }
             else drawLine(Color(0xFF90CAF9).copy(alpha = .5f), Offset(p.x * w, fall(3.5f)),
                 Offset(p.x * w + u * .006f, fall(3.5f) + u * .05f), u * .006f, StrokeCap.Round)
         }
         "veles" -> {
             when (p.v) {
                 0, 1 -> paw(Offset(p.x * w, fall(.5f)), u * .026f * p.s, p.r, .75f)
-                2, 3 -> oakLeaf(Offset(sway(), fall(.8f)), u * .028f * p.s, rot, .8f)
-                else -> rune(Offset(p.x * w, p.y * h), u * .030f * p.s, p.v, .35f + .3f * sin(t + p.ph * TAU))
+                2 -> oakLeaf(Offset(sway(), fall(.8f)), u * .028f * p.s, rot, .8f)
+                else -> rune(Offset(p.x * w, p.y * h), u * .040f * p.s, runeOf(p), .4f + .3f * sin(t + p.ph * TAU))
             }
         }
-        "sretenie", "alfablot" -> {
-            if (p.v == 0) rune(Offset(p.x * w, p.y * h), u * .028f * p.s, p.v, .3f + .3f * sin(t * 1.5f + p.ph * TAU))
+        "sretenie" -> sparkle(Offset(sway(), rise(.5f)), u * .012f * p.s, .6f)   // христианский праздник: без рун
+        "alfablot" -> {
+            if (p.v < 3) rune(Offset(p.x * w, p.y * h), u * .040f * p.s, runeOf(p), .35f + .35f * sin(t * 1.5f + p.ph * TAU))
             else sparkle(Offset(sway(), rise(.5f)), u * .012f * p.s, .6f)
         }
         "valentine" -> heart(Offset(sway(), rise()), u * .028f * p.s, Color(0xFFE53970), .9f, sin(t + p.ph * TAU) * 12f)
@@ -424,7 +429,7 @@ private fun DrawScope.tree(c: Offset, s: Float, t: Float, a: Float) {
         val top = c.y - s * (1.55f - i * .42f)
         val half = s * (.42f + i * .22f)
         val bot = c.y - s * (.55f - i * .40f)
-        drawPath(poly(Offset(c.x, 0f), 1f, listOf(c.x to top, c.x - half to bot, c.x + half to bot)),
+        drawPath(poly(Offset.Zero, 1f, listOf(c.x to top, c.x - half to bot, c.x + half to bot)),
             Brush.verticalGradient(listOf(Color(0xFF2E7D32).copy(alpha = a), Color(0xFF14421A).copy(alpha = a)), top, bot))
     }
     star5(Offset(c.x, c.y - s * 1.62f), s * .17f, Color(0xFFFFD54F), a)
@@ -715,13 +720,20 @@ private fun DrawScope.sprout(c: Offset, s: Float, a: Float) {
 }
 
 private fun DrawScope.hex(c: Offset, r: Float, col: Color, a: Float) {
-    val pts = (0 until 6).map { val d = dir(it * 60f - 30f); d.x to d.y }
-    drawPath(poly(c, r, pts), col.copy(alpha = a))
-    drawPath(poly(c, r, pts), Color(0xFFFF8F00).copy(alpha = a + .18f), style = Stroke(r * .09f))
+    val path = Path().apply {
+        for (i in 0 until 6) {
+            val d = dir(i * 60f - 30f)
+            val px = c.x + d.x * r; val py = c.y + d.y * r
+            if (i == 0) moveTo(px, py) else lineTo(px, py)
+        }
+        close()
+    }
+    drawPath(path, col.copy(alpha = a))
+    drawPath(path, Color(0xFFFF8F00).copy(alpha = (a + .18f).coerceAtMost(1f)), style = Stroke(r * .09f))
 }
 
 private fun DrawScope.bee(c: Offset, s: Float, wing: Float, a: Float) {
-    val fl = .35f + .65f * abs(sin(wing.rad()))
+    val fl = .35f + .65f * abs(sin(wing))
     drawOval(Color.White.copy(alpha = a * .55f), Offset(c.x - s * .30f, c.y - s * .95f * fl), Size(s * .70f, s * .95f * fl))
     drawOval(Color.White.copy(alpha = a * .55f), Offset(c.x - s * .05f, c.y - s * .95f * fl), Size(s * .70f, s * .95f * fl))
     drawOval(Color(0xFFFBC02D).copy(alpha = a), Offset(c.x - s * .85f, c.y - s * .48f), Size(s * 1.7f, s * .96f))
@@ -766,21 +778,46 @@ private fun DrawScope.paw(c: Offset, s: Float, rot: Float, a: Float) {
     }
 }
 
+// Старший футарк: каждая руна — набор ломаных линий в квадрате примерно -1..1
+private val RUNES: List<List<List<Pair<Float, Float>>>> = listOf(
+    /* ᚠ */ listOf(listOf(0f to -1f, 0f to 1f), listOf(0f to -.45f, .55f to -.95f), listOf(0f to .05f, .55f to -.45f)),
+    /* ᚢ */ listOf(listOf(-.5f to 1f, -.5f to -1f, .5f to -.4f, .5f to 1f)),
+    /* ᚦ */ listOf(listOf(-.4f to -1f, -.4f to 1f), listOf(-.4f to -.55f, .5f to 0f, -.4f to .55f)),
+    /* ᚨ */ listOf(listOf(-.4f to -1f, -.4f to 1f), listOf(-.4f to -.9f, .5f to -.4f), listOf(-.4f to -.2f, .5f to .3f)),
+    /* ᚱ */ listOf(listOf(-.4f to -1f, -.4f to 1f), listOf(-.4f to -1f, .5f to -.5f, -.4f to 0f, .5f to 1f)),
+    /* ᚲ */ listOf(listOf(.5f to -.7f, -.4f to 0f, .5f to .7f)),
+    /* ᚷ */ listOf(listOf(-.5f to -1f, .5f to 1f), listOf(.5f to -1f, -.5f to 1f)),
+    /* ᚹ */ listOf(listOf(-.4f to -1f, -.4f to 1f), listOf(-.4f to -1f, .5f to -.5f, -.4f to 0f)),
+    /* ᚺ */ listOf(listOf(-.5f to -1f, -.5f to 1f), listOf(.5f to -1f, .5f to 1f), listOf(-.5f to -.3f, .5f to .3f)),
+    /* ᚾ */ listOf(listOf(0f to -1f, 0f to 1f), listOf(-.5f to -.4f, .5f to .4f)),
+    /* ᛁ */ listOf(listOf(0f to -1f, 0f to 1f)),
+    /* ᛃ */ listOf(listOf(.5f to -.9f, -.1f to -.45f, .5f to 0f), listOf(-.5f to 0f, .1f to .45f, -.5f to .9f)),
+    /* ᛇ */ listOf(listOf(0f to -1f, 0f to 1f), listOf(0f to -1f, .45f to -.55f), listOf(0f to 1f, -.45f to .55f)),
+    /* ᛈ */ listOf(listOf(-.4f to -1f, -.4f to 1f), listOf(-.4f to -1f, .5f to -.6f, .5f to .6f, -.4f to 1f)),
+    /* ᛉ */ listOf(listOf(0f to -.2f, 0f to 1f), listOf(-.55f to -1f, 0f to -.2f, .55f to -1f)),
+    /* ᛊ */ listOf(listOf(.4f to -1f, -.4f to -.3f, .4f to .3f, -.4f to 1f)),
+    /* ᛏ */ listOf(listOf(0f to -1f, 0f to 1f), listOf(-.5f to -.4f, 0f to -1f, .5f to -.4f)),
+    /* ᛒ */ listOf(listOf(-.4f to -1f, -.4f to 1f), listOf(-.4f to -1f, .4f to -.5f, -.4f to 0f, .4f to .5f, -.4f to 1f)),
+    /* ᛖ */ listOf(listOf(-.5f to -1f, -.5f to 1f), listOf(.5f to -1f, .5f to 1f), listOf(-.5f to -1f, 0f to -.3f, .5f to -1f)),
+    /* ᛗ */ listOf(listOf(-.5f to -1f, -.5f to 1f), listOf(.5f to -1f, .5f to 1f), listOf(-.5f to -1f, .5f to 0f), listOf(.5f to -1f, -.5f to 0f)),
+    /* ᛚ */ listOf(listOf(-.3f to 1f, -.3f to -1f, .4f to -.5f)),
+    /* ᛜ */ listOf(listOf(0f to -.85f, .5f to 0f, 0f to .85f, -.5f to 0f, 0f to -.85f)),
+    /* ᛞ */ listOf(listOf(-.5f to -1f, -.5f to 1f, .5f to -1f, .5f to 1f, -.5f to -1f)),
+    /* ᛟ */ listOf(listOf(0f to -1f, .5f to -.4f, 0f to .2f, -.5f to -.4f, 0f to -1f), listOf(-.5f to .9f, 0f to .2f, .5f to .9f))
+)
+
+/** Номер руны для частицы: у каждой частицы своя, поэтому руны на экране разные. */
+private fun runeOf(p: P) = (p.ph * 977f).toInt() % RUNES.size
+
 private fun DrawScope.rune(c: Offset, s: Float, v: Int, a: Float) {
     val col = Color(0xFFD7CCC8).copy(alpha = a.coerceIn(0f, 1f))
-    val sets = listOf(
-        listOf(0f to 1f, 0f to -1f, 0f to -.3f, -.7f to -1f, 0f to -.3f, .7f to -1f),
-        listOf(-.4f to 1f, -.4f to -1f, -.4f to -.8f, .6f to -.4f, -.4f to -.1f, .6f to .3f),
-        listOf(-.6f to -1f, .3f to -.3f, -.3f to .3f, .6f to 1f),
-        listOf(-.6f to 1f, -.6f to -1f, .6f to 1f, .6f to -1f),
-        listOf(0f to 1f, 0f to -1f, -.6f to -.4f, 0f to -1f, .6f to -.4f, 0f to -1f)
-    )
-    val pts = sets[v % sets.size]
-    var i = 0
-    while (i + 1 < pts.size) {
-        drawLine(col, Offset(c.x + pts[i].first * s, c.y + pts[i].second * s),
-            Offset(c.x + pts[i + 1].first * s, c.y + pts[i + 1].second * s), s * .13f, StrokeCap.Round)
-        i += 2
+    for (stroke in RUNES[((v % RUNES.size) + RUNES.size) % RUNES.size]) {
+        val path = Path()
+        stroke.forEachIndexed { i, (x, y) ->
+            val px = c.x + x * s; val py = c.y + y * s
+            if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+        }
+        drawPath(path, col, style = Stroke(s * .13f, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 
@@ -929,7 +966,7 @@ private fun DrawScope.pumpkin(c: Offset, s: Float, t: Float, a: Float) {
 }
 
 private fun DrawScope.bat(c: Offset, s: Float, wing: Float, a: Float) {
-    val fl = .45f + .55f * abs(sin(wing.rad()))
+    val fl = .45f + .55f * abs(sin(wing))
     val col = Color(0xFF1A1A1A).copy(alpha = a)
     listOf(-1f, 1f).forEach { sg ->
         val p = Path().apply {

@@ -1,0 +1,13 @@
+warning: in the working copy of 'app/src/main/java/com/example/medreminder/HolidayGreetingReceiver.kt', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'app/src/main/java/com/example/medreminder/HolidayManager.kt', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'app/src/main/java/com/example/medreminder/HolidayOverlays.kt', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'app/src/main/java/com/example/medreminder/HolidayScheduler.kt', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'app/src/main/java/com/example/medreminder/HolidayTestDialog.kt', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'app/src/main/java/com/example/medreminder/MainActivity.kt', LF will be replaced by CRLF the next time Git touches it
+ .../example/medreminder/HolidayGreetingReceiver.kt |  6 [32m+[m[31m-[m
+ .../java/com/example/medreminder/HolidayManager.kt | 21 [32m+++[m[31m--[m
+ .../com/example/medreminder/HolidayOverlays.kt     | 91 [32m+++++++++++++++[m[31m-------[m
+ .../com/example/medreminder/HolidayScheduler.kt    |  6 [32m+[m[31m-[m
+ .../com/example/medreminder/HolidayTestDialog.kt   |  2 [32m+[m[31m-[m
+ .../java/com/example/medreminder/MainActivity.kt   | 19 [32m++++[m[31m-[m
+ 6 files changed, 106 insertions(+), 39 deletions(-)

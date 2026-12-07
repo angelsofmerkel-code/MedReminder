@@ -98,6 +98,8 @@ fun MainScreen(repository: MedicationRepository) {
     var lastUpdate by remember { mutableStateOf<String?>(null) }
     var medCount by remember { mutableStateOf(0) }
     var showPermissionDialog by remember { mutableStateOf(false) }
+    var showHolidayTest by remember { mutableStateOf(false) }
+    val isDebugBuild = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
     val holiday = remember { HolidayManager.currentHoliday() }
     var permTick by remember { mutableStateOf(0) }
@@ -151,6 +153,8 @@ fun MainScreen(repository: MedicationRepository) {
         }
     }
 
+    if (isDebugBuild && showHolidayTest) HolidayTestDialog(onDismiss = { showHolidayTest = false })
+
     if (showPermissionDialog) {
         AlertDialog(
             onDismissRequest = { showPermissionDialog = false },
@@ -179,7 +183,20 @@ fun MainScreen(repository: MedicationRepository) {
     }
 
     Column(modifier = Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)) {
-        Text("Мои напоминания", style = MaterialTheme.typography.headlineSmall, color = Color.White)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Мои напоминания", style = MaterialTheme.typography.headlineSmall, color = Color.White)
+            // Только для тестовой (debug) сборки: в release-версии кнопки нет
+            if (isDebugBuild) {
+                TextButton(
+                    onClick = { showHolidayTest = true },
+                    colors = ButtonDefaults.textButtonColors(contentColor = Color.White)
+                ) { Text("🎉 Праздники", fontSize = 13.sp) }
+            }
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
