@@ -61,6 +61,7 @@ class HolidayGreetingReceiver : BroadcastReceiver() {
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("🎉 ${holiday.name}")
             .setContentText(holiday.phrase)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(holiday.phrase))
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_EVENT)
             .setContentIntent(openIntent)

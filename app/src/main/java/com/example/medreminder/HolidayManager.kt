@@ -14,7 +14,24 @@ data class Holiday(
 
 object HolidayManager {
 
-    fun currentHoliday(cal: Calendar = Calendar.getInstance()): Holiday? {
+    /** Праздник дня. Если совпало несколько, они объединяются в один (имя, текст, анимация). */
+    fun currentHoliday(cal: Calendar = Calendar.getInstance()): Holiday? = merge(currentHolidays(cal))
+
+    private fun merge(list: List<Holiday>): Holiday? = when (list.size) {
+        0 -> null
+        1 -> list[0]
+        else -> Holiday(
+            id = list.joinToString("+") { it.id },
+            name = list.joinToString(" + ") { it.name },
+            phrase = list.joinToString("\n") { it.phrase },
+            overlay = list.joinToString("+") { it.overlay },   // HolidayOverlay рисует все сразу
+            color = list[0].color,
+            info = list.joinToString("\n\n") { "${it.name}. ${it.info}" }
+        )
+    }
+
+    /** Все праздники, которые приходятся на этот день (главный первым). */
+    fun currentHolidays(cal: Calendar = Calendar.getInstance()): List<Holiday> {
         val y = cal.get(Calendar.YEAR)
         val m = cal.get(Calendar.MONTH) + 1
         val d = cal.get(Calendar.DAY_OF_MONTH)
@@ -22,13 +39,13 @@ object HolidayManager {
         val maslenitsa = addDays(easter, -55)
         val redHill = addDays(easter, 7)
 
-        if ((m == 12 && d >= 29) || (m == 1 && d <= 10 && d != 7)) return H(
+        val newYearH = H(
             "newyear", "Новый год",
             "С Новым годом! Пусть он будет здоровым и счастливым! 🎄",
             0xFF0B3D2E.toInt(),
             "Главный праздник года. В России традиция наряжать ёлку, дарить подарки и встречать полночь боем курантов закрепилась в XX веке."
         )
-        if (m == 12 && d in 19..23) return H(
+        val yuleH = H(
             "yule", "Йоль / Карачун",
             "С Йолем! Солнце возвращается — света будет больше! 🕯️",
             0xFF3E1A6E.toInt(),
@@ -47,11 +64,11 @@ object HolidayManager {
             "Главный христианский праздник — Воскресение Христово. Красят яйца, пекут куличи, приветствуют друг друга словами «Христос воскресе!»."
         )
 
-        // В сам день Пасхи показываем Пасху; в остальные дни Светлой седмицы и Масленицы
-        // однодневные праздники (8 марта, День космонавтики и т.д.) имеют приоритет
-        if (sameDay(cal, easter)) return easterH
+        val redHillH = H("redhill", "Красная горка", "С Красной горкой! Весна зовёт! 🌼", 0xFFC28A00.toInt(),
+            "Первое воскресенье после Пасхи, антипасха. Народный праздник встреч и свадеб: с этого дня разрешались венчания.")
 
-        return when {
+        // Однодневный праздник из таблицы (их по одному на дату)
+        val dated: Holiday? = when {
             m == 1 && d == 7 -> H("christmas", "Рождество", "С Рождеством! Чуда и тепла! ⭐", 0xFF0D2A6E.toInt(),
                 "Рождество Христово, у православных — 7 января по новому стилю. Сочельник, служба, колядки и семейный ужин.")
             m == 1 && d == 14 -> H("oldnew", "Старый Новый год", "Со Старым Новым годом! 🎉", 0xFF00505A.toInt(),
@@ -118,12 +135,19 @@ object HolidayManager {
                 "Учреждён ВОЗ и IDF в 1991 году в день рождения Фредерика Бантинга, открывшего инсулин. Символ — синий круг единства.")
             m == 12 && d == 1 -> H("aids", "День борьбы со СПИДом", "Береги себя — это важно! 🎗️", 0xFF8E1414.toInt(),
                 "Отмечается с 1988 года по инициативе ВОЗ. Символ — красная лента, придуманная художниками в 1991 году как знак солидарности.")
-            sameDay(cal, redHill) -> H("redhill", "Красная горка", "С Красной горкой! Весна зовёт! 🌼", 0xFFC28A00.toInt(),
-                "Первое воскресенье после Пасхи, антипасха. Народный праздник встреч и свадеб: с этого дня разрешались венчания.")
-            inWeek(cal, easter) -> easterH
-            inWeek(cal, maslenitsa) -> maslenitsaH
             else -> null
         }
+
+        // Порядок = приоритет: первый определяет цвет, остальные дополняют
+        val result = mutableListOf<Holiday>()
+        if (sameDay(cal, easter)) result += easterH
+        if (dated != null) result += dated
+        if (sameDay(cal, redHill)) result += redHillH
+        if ((m == 12 && d >= 29) || (m == 1 && d <= 10)) result += newYearH
+        if (m == 12 && d in 19..23) result += yuleH
+        if (!sameDay(cal, easter) && inWeek(cal, easter)) result += easterH
+        if (inWeek(cal, maslenitsa)) result += maslenitsaH
+        return result
     }
 
     fun getAllHolidaysForYear(year: Int = Calendar.getInstance().get(Calendar.YEAR)): List<Pair<String, Holiday>> {

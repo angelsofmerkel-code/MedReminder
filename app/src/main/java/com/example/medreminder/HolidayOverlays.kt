@@ -57,21 +57,47 @@ fun HolidayOverlay(type: String, color: Int) {
             }
         }
     }
+    // type может быть составным: "easter+cosmos" — тогда рисуются все праздники сразу
+    val types = remember(type) { type.split('+').filter { it.isNotBlank() } }
     val parts = remember(type) {
-        val rnd = Random(type.hashCode())
-        List(pCount(type)) {
-            P(rnd.nextFloat(), rnd.nextFloat(), 0.55f + rnd.nextFloat() * 0.9f,
-                0.35f + rnd.nextFloat() * 0.8f, rnd.nextFloat(), rnd.nextFloat() * 360f, rnd.nextInt(5))
+        // При совпадении праздников частиц меньше, чтобы экран не превращался в кашу
+        val share = when (types.size) { 1 -> 1f; 2 -> .65f; else -> .5f }
+        types.map { ty ->
+            val rnd = Random(ty.hashCode())
+            ty to List((pCount(ty) * share).toInt().coerceAtLeast(6)) {
+                P(rnd.nextFloat(), rnd.nextFloat(), 0.55f + rnd.nextFloat() * 0.9f,
+                    0.35f + rnd.nextFloat() * 0.8f, rnd.nextFloat(), rnd.nextFloat() * 360f, rnd.nextInt(5))
+            }
         }
     }
+    val fronts = remember(type) { types.filter { it in FRONT_TYPES } }
     Canvas(Modifier.fillMaxSize()) {
         val base = Color(color)
         drawRect(Brush.verticalGradient(listOf(base.copy(alpha = .34f), Color.Transparent, base.copy(alpha = .26f))))
-        scene(type, t, base)
-        parts.forEach { part(type, it, t, base) }
-        front(type, t, base)
+        types.forEach { scene(it, t, base) }
+        parts.forEach { (ty, list) -> list.forEach { part(ty, it, t, base) } }
+        if (fronts.size <= 1) {
+            fronts.forEach { front(it, t, base) }
+        } else {
+            // Нижние украшения нескольких праздников делим на «слоты» по ширине экрана,
+            // чтобы ёлки, свечи, куличи и костры не рисовались друг на друге
+            val n = fronts.size.toFloat()
+            fronts.forEachIndexed { k, ty ->
+                drawContext.canvas.save()
+                drawContext.canvas.translate(size.width * k / n, size.height * (1f - 1f / n))
+                drawContext.canvas.scale(1f / n, 1f / n)
+                front(ty, t, base)
+                drawContext.canvas.restore()
+            }
+        }
     }
 }
+
+/** Праздники, у которых есть нижнее украшение в front(). */
+private val FRONT_TYPES = setOf(
+    "newyear", "maslenitsa", "midsummer", "kupala", "walpurgis", "yule",
+    "sretenie", "alfablot", "christmas", "march8", "family", "halloween", "easter", "yarilo"
+)
 
 private fun pCount(type: String) = when (type) {
     "newyear", "oldnew", "christmas", "gromnitsa", "sretenie", "ilya", "perun", "cosmos" -> 30
